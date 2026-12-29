@@ -396,7 +396,7 @@ def parse_usn_journal(
         with tempfile.TemporaryDirectory() as tmpdir:
             cmd = (
                 f"{MFTECMD_BIN} -f {shlex.quote(str(j_path))} "
-                f"--csv {shlex.quote(tmpdir)} --csvf usn -q"
+                f"--csv {shlex.quote(tmpdir)} --csvf usn.csv -q"
             )
             result = run_tool(cmd, timeout=300)
             # run_tool() raises RuntimeError on non-zero exit, so the only

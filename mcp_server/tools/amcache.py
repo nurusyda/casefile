@@ -258,7 +258,8 @@ def parse_amcache(
         f"{AMCACHE_BIN} "
         f"-f {shlex.quote(str(hive))} "
         f"--csv {shlex.quote(str(out_dir))} "
-        f"--csvf {shlex.quote(prefix)}"
+        # the .csv matters: without it the output files have no extension
+        f"--csvf {shlex.quote(prefix + '.csv')}"
     )
 
     # ── Run AmcacheParser ─────────────────────────────────────────────────────

@@ -22,7 +22,7 @@ def test_output_over_128kb_is_summarised(tmp_path):
     (case / "prd.json").write_text("{}", encoding="utf-8")
     claude = stub / "claude"
     claude.write_text(
-        "#!/bin/sh\ncat >/dev/null\n"
+        '#!/bin/sh\n[ "$1" = "--version" ] && exit 0\ncat >/dev/null\n'
         # one unquoted INFERRED finding, so verification has something to pass
         'mkdir -p "$CASEFILE_CASE_DIR/audit"\n'
         'echo \'{"invocation_id":"i1","tool":"x"}\' > "$CASEFILE_CASE_DIR/audit/mcp.jsonl"\n'

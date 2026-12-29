@@ -141,6 +141,9 @@ CONFIG=$(find "${SYS32}" -maxdepth 1 -iname "config" -type d -print -quit 2>/dev
 if [ -n "${CONFIG}" ]; then
     for hive in SYSTEM SOFTWARE SECURITY SAM; do
         extract_iname "${CONFIG}" "${hive}" "${ANALYSIS_DIR}/${hive}" "${hive} hive"
+        # transaction logs: a hive that was not closed cleanly cannot be read without them
+        extract_iname "${CONFIG}" "${hive}.LOG1" "${ANALYSIS_DIR}/${hive}.LOG1" "${hive}.LOG1"
+        extract_iname "${CONFIG}" "${hive}.LOG2" "${ANALYSIS_DIR}/${hive}.LOG2" "${hive}.LOG2"
     done
 else
     echo "[!] Registry config directory not found"

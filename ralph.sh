@@ -63,7 +63,8 @@ _capture_tokens() {
         capture_args+=("--correction" "${correction_flag}")
     fi
     local token_entry
-    token_entry=$(python3 "${SCRIPT_DIR}/scripts/capture_tokens.py" "${capture_args[@]}" 2>/dev/null) || true
+    # capture_tokens finds the transcript by working folder, so look from Claude's.
+    token_entry=$(cd "${AGENT_DIR}" && python3 "${SCRIPT_DIR}/scripts/capture_tokens.py" "${capture_args[@]}" 2>/dev/null) || true
     if [ -z "${token_entry}" ]; then
         log "Token capture: no transcript found for iteration ${iter_num}"
         return 0
@@ -105,11 +106,17 @@ generate_mcp_json() {
                 }
             }
         }
-        | if $blind == "1" then .mcpServers.casefile.env.CASEFILE_BLIND = "1" else . end' > "${MCP_CONFIG}" \
+        | if $blind == "1" then .mcpServers.casefile.env += {CASEFILE_BLIND: "1", CASEFILE_CASE_ROOT: $case_dir} else . end' > "${MCP_CONFIG}" \
     || { log "ERROR: Failed to write ${MCP_CONFIG}"; exit 1; }
 }
 
 # Start Claude from AGENT_DIR with the prompt on stdin.
+record_models() {
+    local used
+    used=$(python3 "${SCRIPT_DIR}/scripts/run_manifest.py" models "${MANIFEST}" "${AGENT_DIR}" 2>/dev/null) || used="unknown"
+    log "Models used so far: ${used}"
+}
+
 run_claude() {
     printf '%s' "$1" | (cd "${AGENT_DIR}" && claude -p --mcp-config "${MCP_CONFIG}" "${CLAUDE_ARGS[@]}" 2>&1) || true
 }
@@ -117,7 +124,7 @@ run_claude() {
 # A blind run gets a fresh folder holding only the rulebook, the open to-do list
 # and the settings, so no earlier findings or reports are within reach.
 setup_blind_run() {
-    local found name parent
+    local found name parent own
     for name in iocs.md CASE.md prd.json findings.json; do
         [ ! -e "${CASE_DIR}/${name}" ] && [ ! -e "${CASEFILE_CASE_DIR}/${name}" ] \
             || { log "ERROR: blind run refused, the case folder already has ${name}"; exit 1; }
@@ -130,17 +137,31 @@ setup_blind_run() {
         parent=$(dirname "${parent}")
     done
 
-    AGENT_DIR=$(mktemp -d "${CASEFILE_CASE_DIR}/agent_workspace-XXXX")
+    AGENT_DIR=$(mktemp -d "${CASEFILE_CASE_DIR}/agent-workspace-XXXXXX")
     mkdir -p "${AGENT_DIR}/.claude" "${AGENT_DIR}/analysis" "${AGENT_DIR}/reports"
-    cp "${SCRIPT_DIR}/CLAUDE.md" "${SCRIPT_DIR}/prd-blind.json" "${AGENT_DIR}/"
-    jq --arg repo "Read(/${SCRIPT_DIR}/**)" --arg memory "Read(/${HOME}/.claude/projects/**)" \
-        '{permissions: (.permissions | .deny += [$repo, $memory])}' \
+    cp "${SCRIPT_DIR}/prd-blind.json" "${AGENT_DIR}/"
+    # The rulebook's path examples name the real case folder; the copy must not.
+    sed 's/SRL-2018/CASE-000/g' "${SCRIPT_DIR}/CLAUDE.md" > "${AGENT_DIR}/CLAUDE.md"
+    # Claude saves oversized tool results under this session's own project folder.
+    own="${HOME}/.claude/projects/$(printf '%s' "${AGENT_DIR}" | sed 's/[^A-Za-z0-9]/-/g')"
+    jq --arg repo "Read(/${SCRIPT_DIR}/**)" --arg memory "Read(/${HOME}/.claude/projects/*/memory/**)" \
+        --arg own "Read(/${own}/**)" \
+        --arg case "Read(/${CASEFILE_CASE_DIR}/**)" \
+        '{permissions: {
+            allow: ([.permissions.allow[] | select(. != "Read" and (startswith("Bash") | not))] + [$case, $own]),
+            deny: (.permissions.deny + [$repo, $memory])}}' \
         "${SCRIPT_DIR}/.claude/settings.json" > "${AGENT_DIR}/.claude/settings.json"
     MCP_CONFIG="${AGENT_DIR}/.mcp.json"
     PRD_FILE="${SCRIPT_DIR}/prd-blind.json"
-    CLAUDE_ARGS=(--strict-mcp-config --setting-sources project
-                 --disallowedTools "Bash,WebFetch,WebSearch,Task")
-    export CASEFILE_BLIND=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+    # A new folder is not "trusted", so allow rules in its .claude/ are ignored
+    # unless passed with --settings.  --tools leaves only what the run needs:
+    # no shell, web, sub-agents, scheduling or messaging other sessions.
+    # dontAsk refuses whatever is not allowed above; "auto" would approve reads.
+    CLAUDE_ARGS=(--strict-mcp-config --setting-sources project --permission-mode dontAsk
+                 --settings "${AGENT_DIR}/.claude/settings.json"
+                 --tools "Read,Glob,Grep,Write,Edit,ToolSearch")
+    # Confines every parser to this case folder.
+    export CASEFILE_BLIND=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CASEFILE_CASE_ROOT="${CASEFILE_CASE_DIR}"
     log "BLIND RUN: agent works in ${AGENT_DIR}"
 }
 PRD_FILE="${CASE_DIR}/prd.json"
@@ -166,13 +187,21 @@ CLAUDE_ARGS=()
 if [ "${CASEFILE_BLIND:-0}" = "1" ]; then
     setup_blind_run
     MAX_ITER=$(python3 scripts/read_max_iter.py "$PRD_FILE" 2>/dev/null || echo 25)
-    PROMPT_INTRO="Read CLAUDE.md and prd-blind.json. This is a blind run: do not look for indicator files, earlier findings or earlier reports."
+    PROMPT_INTRO="Read CLAUDE.md and prd-blind.json. This is a blind run: do not look for indicator files, earlier findings or earlier reports. The evidence is in ${CASEFILE_CASE_DIR}: extracted disk artifacts are in its analysis/ folder, and a memory image, if there is one, is directly inside it."
 else
     PROMPT_INTRO="Read CLAUDE.md and prd.json. Read ${CASEFILE_CASE_DIR}/iocs.md if it exists — these are IOCs propagated from a prior host investigation, cross-reference all findings against them."
 fi
 log "Case dir: ${CASE_DIR}"
 log "Max iterations: ${MAX_ITER}"
 log "PRD file: ${PRD_FILE}"
+
+# CASEFILE_MAX_ITER overrides the to-do list's limit for one run.
+MAX_ITER="${CASEFILE_MAX_ITER:-${MAX_ITER}}"
+[[ "${MAX_ITER}" =~ ^[1-9][0-9]*$ ]] || { log "ERROR: CASEFILE_MAX_ITER must be a positive number"; exit 1; }
+log "Iteration limit: ${MAX_ITER}"
+MANIFEST="${CASE_DIR}/analysis/run_manifest_$(date -u +%Y%m%dT%H%M%SZ).json"
+MAX_ITER="${MAX_ITER}" PRD_FILE="${PRD_FILE}" python3 "${SCRIPT_DIR}/scripts/run_manifest.py" start "${MANIFEST}" "${SCRIPT_DIR}" \
+    || log "WARNING: could not write the run record"
 
 # ─── ITERATION LOOP ────────────────────────────────────────────────────────────
 iteration=0
@@ -236,6 +265,7 @@ PROMPT_EOF
     generate_mcp_json
     log "Running Claude Code..."
     CLAUDE_OUTPUT=$(run_claude "${PROMPT}")
+    record_models
     if [ "${#CLAUDE_OUTPUT}" -lt 100 ]; then
         log "Output too short (${#CLAUDE_OUTPUT} chars) — likely rate limit. Exiting."
         exit 1
@@ -366,6 +396,7 @@ PYEOF
                 # Regenerate .mcp.json with current CASEFILE_CASE_DIR for correction run
                 generate_mcp_json
                 CLAUDE_OUTPUT=$(run_claude "${CORRECTION_PROMPT}")
+                record_models
                 log "Correction ${CORRECTION_ITER} output length: ${#CLAUDE_OUTPUT} chars"
 
                 # Capture token usage for this correction iteration
@@ -450,6 +481,11 @@ done
 
 # ─── MAX ITERATIONS REACHED ────────────────────────────────────────────────────
 log "ERROR: Max iterations (${MAX_ITER}) reached without completion signal."
+# Verify whatever was recorded, so a run stopped at its limit can still be scored.
+CASE_DIR="${CASE_DIR}" AUDIT_LOG="${CASEFILE_CASE_DIR}/audit/mcp.jsonl" \
+    FINDINGS_FILE="${CASEFILE_CASE_DIR}/findings.json" \
+    CLAIM_REPORT="${CASE_DIR}/analysis/claim_accuracy_report.json" \
+    PYTHONPATH="${SCRIPT_DIR}" python3 "${SCRIPT_DIR}/scripts/grounding_verify.py" || true
 log "Last output tail:"
 echo "${last_output}" | tail -20 | tee -a "${LOG_FILE}"
 log "Check ${PROGRESS_FILE} for accumulated findings."

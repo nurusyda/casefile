@@ -324,7 +324,7 @@ def parse_lnk(
         f"{LECMD_BIN} "
         f"{input_flag} "
         f"--csv {shlex.quote(str(out_dir))} "
-        f"--csvf {shlex.quote(prefix)}"
+        f"--csvf {shlex.quote(prefix + '.csv')}"
     )
 
     # ── Run LECmd ─────────────────────────────────────────────────────────────

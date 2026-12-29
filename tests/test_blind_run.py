@@ -42,9 +42,11 @@ def _leaks(texts: dict[str, str]) -> list[str]:
 
 
 FAKE_CLAUDE = r'''
-import json, os, sys
+import json, os, re, sys
 from pathlib import Path
 out = Path(os.environ["SEEN"])
+if "--version" in sys.argv:
+    sys.exit("fake")
 n = len(list(out.glob("call_*.json")))
 cwd = Path.cwd()
 args = sys.argv[1:]
@@ -55,13 +57,16 @@ args = sys.argv[1:]
     "env": {k: v for k, v in os.environ.items() if k.startswith(("CASEFILE_", "CLAUDE_CODE_"))},
     "mcp": json.loads(Path(args[args.index("--mcp-config") + 1]).read_text()),
 }))
+transcripts = Path(os.environ["HOME"]) / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
+transcripts.mkdir(parents=True, exist_ok=True)
+(transcripts / f"{n}.jsonl").write_text(json.dumps({"message": {"id": f"m{n}", "model": "claude-test-9"}}))
 print("x" * 200)
-if n:                       # first reply is unfinished, to draw out the retry prompt
+if n and not os.environ.get("NEVER_FINISH"):                       # first reply is unfinished, to draw out the retry prompt
     print("TASK_COMPLETE")  # no findings recorded, to draw out the correction prompt
 '''
 
 
-def _ralph(tmp_path, case_files=()):
+def _ralph(tmp_path, case_files=(), extra_env=None):
     repo, case, stub, seen = (tmp_path / n for n in ("repo", "case", "stub", "seen"))
     for name in ("scripts", "mcp_server", ".claude"):
         shutil.copytree(ROOT / name, repo / name, ignore=shutil.ignore_patterns("__pycache__"))
@@ -75,14 +80,20 @@ def _ralph(tmp_path, case_files=()):
     claude = stub / "claude"
     claude.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{stub}/fake.py" "$@"\n', encoding="utf-8")
     claude.chmod(0o755)
+    subprocess.run("git init -q && git add -A && git -c user.name=t -c user.email=t@example.invalid "
+                   "-c commit.gpgsign=false commit -qm x", shell=True, cwd=repo, check=True)
     env = {**os.environ, "HOME": str(tmp_path), "SEEN": str(seen), "CASEFILE_BLIND": "1",
            "CASEFILE_CASE_DIR": str(case), "CASEFILE_CASE_ROOT": str(case),
-           "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}"}
+           "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", **(extra_env or {})}
     run = subprocess.run(["bash", str(repo / "ralph.sh"), str(case)],
                          env=env, capture_output=True, text=True, timeout=180)
     calls = [json.loads((seen / f"call_{i}.json").read_text(encoding="utf-8"))
              for i in range(len(list(seen.glob("call_*.json"))))]
     return repo, run, calls
+
+
+def args_of(call):
+    return dict(zip(call["args"], call["args"][1:]))
 
 
 needs_jq = pytest.mark.skipif(not shutil.which("jq"), reason="ralph.sh needs jq")
@@ -108,9 +119,22 @@ def test_blind_agent_is_kept_away_from_the_repository(blind):
     first = calls[0]
     assert sorted(first["files"]) == [".claude/settings.json", ".mcp.json", "CLAUDE.md", "prd-blind.json"]
     assert not Path(first["cwd"]).is_relative_to(repo)
-    deny = json.loads(first["files"][".claude/settings.json"])["permissions"]["deny"]
+    permissions = json.loads(first["files"][".claude/settings.json"])["permissions"]
+    case = Path(first["cwd"]).parent
+    slug = re.sub(r"[^A-Za-z0-9]", "-", first["cwd"])
+    assert [r for r in permissions["allow"] if r.startswith(("Read", "Bash", "Grep", "Glob"))] == [
+        f"Read(/{case}/**)", f"Read(/{repo.parent}/.claude/projects/{slug}/**)"]
+    assert set(permissions) == {"allow", "deny"}          # no inherited defaultMode
+    assert args_of(first)["--permission-mode"] == "dontAsk"
+    assert "SRL-2018" not in first["files"]["CLAUDE.md"]
+    assert str(case) in first["prompt"]
+    assert first["mcp"]["mcpServers"]["casefile"]["env"]["CASEFILE_CASE_ROOT"] == str(case)
+    deny = permissions["deny"]
     assert f"Read(/{repo}/**)" in deny
-    assert "Bash,WebFetch,WebSearch,Task" in first["args"] and "--strict-mcp-config" in first["args"]
+    args = first["args"]
+    assert args[args.index("--tools") + 1] == "Read,Glob,Grep,Write,Edit,ToolSearch"
+    assert args[args.index("--settings") + 1] == f"{first['cwd']}/.claude/settings.json"
+    assert "--strict-mcp-config" in args
     assert first["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
     assert first["mcp"]["mcpServers"]["casefile"]["env"]["CASEFILE_BLIND"] == "1"
 
@@ -148,3 +172,30 @@ def test_blind_run_refuses_a_case_folder_with_earlier_material(tmp_path, leftove
     _, run, calls = _ralph(tmp_path, case_files=[leftover])
     assert run.returncode == 1 and "blind run refused" in run.stdout
     assert calls == []
+
+
+def test_server_instructions_name_real_parameters():
+    import inspect
+    from mcp_server import server
+    tools = {fn.__name__: fn for fn, _ in server._TOOL_DEFS}
+    for name, args in re.findall(r"- (parse_\w+)\(([^)]*)\)", server.mcp.instructions):
+        named = set(re.findall(r"(\w+)=", args))
+        assert named <= set(inspect.signature(tools[name]).parameters), name
+
+
+def test_log_clearing_is_collected_by_default():
+    from mcp_server.tools.event_logs import DEFAULT_EVENT_IDS
+    assert {1102, 104} <= set(DEFAULT_EVENT_IDS)
+
+
+@needs_jq
+def test_limit_and_run_record(tmp_path):
+    repo, run, calls = _ralph(tmp_path, extra_env={"CASEFILE_MAX_ITER": "2", "NEVER_FINISH": "1",
+                                                   "ANTHROPIC_MODEL": "claude-test-9"})
+    assert len(calls) == 2 and run.returncode == 1, run.stdout[-2000:]
+    (record,) = (tmp_path / "case" / "analysis").glob("run_manifest_*.json")
+    record = json.loads(record.read_text(encoding="utf-8"))
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    assert record["commit"] == head and record["max_iterations"] == "2" and record["blind"] is True
+    assert record["models_used"] == ["claude-test-9"] and record["model_replies"] == 2
+    assert (tmp_path / "case" / "analysis" / "claim_accuracy_report.json").exists()

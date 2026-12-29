@@ -176,3 +176,13 @@ def test_volatility_tools_list_a_csv_that_can_be_checked(case, monkeypatch, name
     cited = f"parse_volatility_{name}"
     assert _pair_status(case, cited, second["invocation_id"], right) == "GROUNDED"
     assert _pair_status(case, cited, second["invocation_id"], wrong) == "CONTRADICTED"
+
+
+def test_saved_memory_results_never_show_another_image_path(case, monkeypatch):
+    _run_memory(case, monkeypatch, PSLIST, use_cache=True)
+    moved = case / "renamed.raw"
+    moved.write_bytes((case / "image.raw").read_bytes())
+    cached = parse_memory(str(moved), "windows.pslist")
+    assert cached["cached"] is True and cached["image_path"] == str(moved)
+    monkeypatch.setenv("CASEFILE_BLIND", "1")
+    assert parse_memory(str(moved), "windows.pslist")["cached"] is False

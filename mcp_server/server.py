@@ -203,12 +203,12 @@ the same tool (e.g. parse_event_logs on Security vs System channels).
       and `capped_parse` in the result to see what was dropped, and use
       filename_filter to narrow a large $MFT instead of relying on this.
 
-- parse_prefetch(prefetch_dir=..., output_dir=...)
-    prefetch_dir REQUIRED — directory containing .pf files
+- parse_prefetch(prefetch_path=..., output_dir=...)
+    prefetch_path REQUIRED — directory containing .pf files
     output_dir OPTIONAL — default: $CASEFILE_CASE_ROOT/analysis/prefetch_csv/
 
-- parse_registry(hive_path=..., output_dir=...)
-    hive_path REQUIRED — path to registry hive
+- parse_registry(hive_dir=..., output_dir=...)
+    hive_dir REQUIRED — directory containing the registry hives
     output_dir OPTIONAL — default: $CASEFILE_CASE_ROOT/analysis/registry_out/
 
 - parse_memory(image_path=..., plugin=..., timeout_sec=..., use_cache=...)

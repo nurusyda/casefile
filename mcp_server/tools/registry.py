@@ -272,6 +272,17 @@ def _error_result(invocation_id: str, hive_dir: str, error_msg: str,
     }
 
 
+def _skipped_hives(stdout: str) -> list[str]:
+    """Hives RECmd gave up on (dirty, with no transaction log beside them)."""
+    skipped, current = [], ""
+    for line in stdout.splitlines():
+        if line.startswith("Processing hive "):
+            current = line[len("Processing hive "):].strip().rsplit("/", 1)[-1]
+        elif "Aborting" in line and current:
+            skipped.append(current)
+    return skipped
+
+
 def parse_registry(
     hive_dir: str,
     batch_file: Optional[str] = None,
@@ -379,7 +390,10 @@ def parse_registry(
     # ── Resolve batch file ────────────────────────────────────────────────────
     batch = Path(batch_file).resolve() if batch_file else Path(KROLL_BATCH_FILE).resolve()
     try:
-        _enforce_case_root(batch)
+        # Only a caller's own batch file is confined; the built-in one lives in
+        # the tool's install folder, outside any case.
+        if batch_file:
+            _enforce_case_root(batch)
     except PathConfinementError as exc:
         duration_ms = int((time.monotonic() - t_start) * 1000)
         audit_log(
@@ -541,7 +555,8 @@ def parse_registry(
     # Parse all CSV files
     all_entries: list[dict[str, Any]] = []
     for csv_file in csv_files:
-        raw = csv_file.read_text(encoding="utf-8-sig", errors="replace")
+        # registry data can hold NUL characters, which the csv module rejects
+        raw = csv_file.read_text(encoding="utf-8-sig", errors="replace").replace("\x00", "")
         all_entries.extend(_parse_recmd_csv(raw))
 
     # ── Sort by last_write_utc descending (most recent changes first) ─────────
@@ -590,6 +605,7 @@ def parse_registry(
             "category_summary": category_summary,
             "suspicious_count": len(suspicious),
             "capped":           (not include_all and total > 500),
+            "skipped_hives":    _skipped_hives(result.stdout),
         },
     )
 
@@ -608,7 +624,11 @@ def parse_registry(
         "output_dir":       str(out_dir),
         "duration_ms":      duration_ms,
         "error":            None,
+        "skipped_hives":    _skipped_hives(result.stdout),
         "analyst_note": (
+            (f"WARNING: not read: {', '.join(_skipped_hives(result.stdout))} (unclean hive "
+             "without its .LOG1/.LOG2 files). Absence of a key proves nothing. "
+             if _skipped_hives(result.stdout) else "") +
             "Registry key presence is CONFIRMED. "
             "Run key entries CONFIRM a persistence mechanism exists — "
             "whether it was placed by malware is INFERRED without corroborating evidence. "

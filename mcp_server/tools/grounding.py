@@ -516,7 +516,7 @@ def _verify_exact_value_in_csv(
         # csv.Error caught: malformed CSV treated as unreadable, not a crash.
         try:
             with p.open(newline="", encoding="utf-8", errors="replace") as fh:
-                reader = csv.reader(fh)
+                reader = csv.reader(line.replace("\x00", "") for line in fh)
                 if len(values) > 1:
                     next(reader, None)  # header names are not evidence
                 field_match = any(

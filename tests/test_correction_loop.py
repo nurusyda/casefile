@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parent.parent
 FAKE_CLAUDE = r'''
 import json, os, sys
 from pathlib import Path
+if "--version" in sys.argv:
+    sys.exit("fake")
 prompt = sys.stdin.read()
 sys.path.insert(0, os.environ["REPO"])
 from mcp_server.tools.findings import record_finding
@@ -67,7 +69,7 @@ def _run(tmp_path, mode):
     (case / "prd.json").write_text("{}", encoding="utf-8")
     (stub / "fake.py").write_text(FAKE_CLAUDE, encoding="utf-8")
     claude = stub / "claude"
-    claude.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{stub}/fake.py"\n', encoding="utf-8")
+    claude.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{stub}/fake.py" "$@"\n', encoding="utf-8")
     claude.chmod(0o755)
     env = {**os.environ, "HOME": str(tmp_path), "REPO": str(repo), "MODE": mode,
            "CASEFILE_CASE_DIR": str(case), "CASEFILE_CASE_ROOT": str(case),
