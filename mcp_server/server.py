@@ -195,7 +195,13 @@ the same tool (e.g. parse_event_logs on Security vs System channels).
     mft_path REQUIRED — path to $MFT
     output_dir OPTIONAL — default: $CASEFILE_CASE_ROOT/analysis/mft_out/
     filename_filter OPTIONAL — list of filenames to filter for
-    max_parse_rows OPTIONAL — hard cap on entries read into memory (default 10 000)
+    max_parse_rows OPTIONAL — upper bound on entries RETURNED (default 10 000),
+      but the raw parser caps its own entry list at 500, so the effective
+      ceiling is min(max_parse_rows, 500) — raising it above 500 has no
+      effect. It does NOT bound memory: the raw parser materialises every
+      row before the cap is applied. Read `total_entries` (uncapped count)
+      and `capped_parse` in the result to see what was dropped, and use
+      filename_filter to narrow a large $MFT instead of relying on this.
 
 - parse_prefetch(prefetch_dir=..., output_dir=...)
     prefetch_dir REQUIRED — directory containing .pf files

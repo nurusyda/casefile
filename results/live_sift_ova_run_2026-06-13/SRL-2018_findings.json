@@ -3,7 +3,7 @@
     "id": "F-sansforensics-001",
     "status": "DRAFT",
     "title": "subject_srv.exe running with anomalous path at memory acquisition",
-    "observation": "windows.pslist shows ImageFileName 'subject_srv.ex' (14-char kernel truncation of subject_srv.exe), PID 1096, PPID 740 (services.exe), CreateTime 2018-09-06 18:28:30 UTC, Wow64=True, no ExitTime (still running at acquisition). windows.cmdline shows full command line: C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"155522845\". The binary resides directly in C:\\windows\\ rather than C:\\windows\\system32\\, and was launched as a child of services.exe.",
+    "observation": "windows.pslist shows ImageFileName 'subject_srv.ex' (14-char kernel truncation of subject_srv.exe), PID 1096, PPID 740 (services.exe), CreateTime 2018-09-06 18:28:30 UTC, Wow64=True, no ExitTime (still running at acquisition). windows.cmdline shows full command line: C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"[REDACTED]\". The binary resides directly in C:\\windows\\ rather than C:\\windows\\system32\\, and was launched as a child of services.exe.",
     "interpretation": "A process named subject_srv.exe was actively running at the moment of memory acquisition, located at C:\\windows\\subject_srv.exe (non-standard path for a service-spawned binary) and configured as an 'F-Response Subject' remote forensic/incident-response agent connecting out to base-hunt.shieldbase.lan:5682. This satisfies T09 (memory confirms malicious/suspicious process running, anomalous path not System32).",
     "confidence": "CONFIRMED",
     "artifact_source": "/root/cases/SRL-2018/base-rd01-memory.img",
@@ -25,7 +25,7 @@
         "tool": "Volatility3",
         "claim": "subject_srv.exe full command line shows path C:\\windows\\subject_srv.exe (non-System32)",
         "invocation_id": "mem-2b4881fa",
-        "exact_value": "C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"155522845\""
+        "exact_value": "C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"[REDACTED]\""
       }
     ],
     "claim_confidence": "MEDIUM"

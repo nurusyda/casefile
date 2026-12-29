@@ -30,7 +30,7 @@
           "claim_text": "tool='EvtxECmd' claim='subject_srv.exe process spawned at 2018-09-06T19:25:36Z' inv_id='33c87d3b-75db-486c-b9c4-09567dcc2003'",
           "status": "GROUNDED",
           "supporting_invocation_id": "33c87d3b-75db-486c-b9c4-09567dcc2003",
-          "note": "Tool 'EvtxECmd' attested and Tier 2 CSV check passed: exact_value 'C:\\\\Windows\\\\subject_srv.exe C:\\\\windows\\\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"155522845\"' found in CSV output (1 of 1 file(s) read)"
+          "note": "Tool 'EvtxECmd' attested and Tier 2 CSV check passed: exact_value 'C:\\\\Windows\\\\subject_srv.exe C:\\\\windows\\\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"[REDACTED]\"' found in CSV output (1 of 1 file(s) read)"
         }
       ]
     },

@@ -108,7 +108,7 @@ Memory (invocation mem-566f3c84) confirms the WMI attack chain: **WmiPrvSE.exe (
 - Prefetch: `SUBJECT_SRV.EXE-3C028E74.pf`, `\WINDOWS\SUBJECT_SRV.EXE`, run_count=1, last_run=2018-09-06T18:28:30Z
 - Memory: PID 1096, PPID 740 (services.exe), ImageFileName `subject_srv.ex` (14-char kernel truncation), CreateTime 2018-09-06 18:28:30 UTC, Wow64=True
 
-Volatility3 pslist (invocation mem-566f3c84) independently confirms the entry. System.evtx EID 7045 (invocation af055021) records: `"Name: F-Response Subject"`, StartType: auto start, Account: LocalSystem, executable `C:\windows\subject_srv.exe -s "base-hunt.shieldbase.lan:5682" -l 3262 -v "F-Response Subject" -k "155522845"` at 2018-09-06T18:28:30Z.
+Volatility3 pslist (invocation mem-566f3c84) independently confirms the entry. System.evtx EID 7045 (invocation af055021) records: `"Name: F-Response Subject"`, StartType: auto start, Account: LocalSystem, executable `C:\windows\subject_srv.exe -s "base-hunt.shieldbase.lan:5682" -l 3262 -v "F-Response Subject" -k "[REDACTED]"` at 2018-09-06T18:28:30Z.
 
 **Subject_srv.exe is F-Response SUBJECT — a commercial forensic memory acquisition agent.** It was deployed by a responder connecting to `base-hunt.shieldbase.lan:5682` for remote memory collection. This is NOT a threat actor artifact. Three-source corroboration (Prefetch + Memory + Event Log) satisfies T08 and T09.
 

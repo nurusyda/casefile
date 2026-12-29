@@ -99,7 +99,7 @@
           "claim_text": "tool='EvtxECmd' claim='subject_srv.exe executing at C:\\\\Windows (anomalous, not System32) via services.exe at 2018-09-06T22:11:15Z' inv_id='6cad926d-0929-4bfd-9832-cb4efb8701dc'",
           "status": "GROUNDED",
           "supporting_invocation_id": "6cad926d-0929-4bfd-9832-cb4efb8701dc",
-          "note": "Tool 'EvtxECmd' attested \u2014 Tier 2 CSV check skipped (no file readable): exact_value 'C:\\\\Windows\\\\subject_srv.exe C:\\\\windows\\\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"155522845\"' NOT found in any CSV (0 file(s) read, 1 total considered). Tier 1 attestation only."
+          "note": "Tool 'EvtxECmd' attested \u2014 Tier 2 CSV check skipped (no file readable): exact_value 'C:\\\\Windows\\\\subject_srv.exe C:\\\\windows\\\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"[REDACTED]\"' NOT found in any CSV (0 file(s) read, 1 total considered). Tier 1 attestation only."
         },
         {
           "claim_text": "tool='EvtxECmd' claim='Parent process is services.exe confirming service-based execution' inv_id='6cad926d-0929-4bfd-9832-cb4efb8701dc'",

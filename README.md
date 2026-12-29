@@ -3,7 +3,7 @@
 [![CI](https://github.com/nurusyda/casefile/actions/workflows/ci.yml/badge.svg)](https://github.com/nurusyda/casefile/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nurusyda/casefile/blob/main/LICENSE)
 
-**Autonomous forensic investigation for Claude Code on SIFT Workstation — 0.0% hallucination across 41 reproducible claims (`bash verify.sh`, under a minute from a fresh clone), holding across all 96 claims on 5 hosts including four live re-runs.**
+**Autonomous forensic investigation for Claude Code on SIFT Workstation — 0.0% hallucination across 41 reproducible claims (`bash verify.sh`, under a minute from a fresh clone), holding across all 96 claims on 4 computers (8 investigation runs) including four live re-runs.** *(See [Corrections, December 2026](#corrections-december-2026) — this figure previously said "5 hosts".)*
 
 CaseFile gives Claude Code structured access to Windows forensic artifact parsers, a
 deterministic cross-source correlation engine, and a two-tier grounding verifier
@@ -11,8 +11,10 @@ that checks every claim against actual tool output — and self-corrects when ve
 fails.
 
 Built for the SANS Find Evil Hackathon 2026. Tested against the SRL-2018 CRIMSON OSPREY
-case across five host types: workstation (BASE-RD-01), domain controller (BASE-DC),
-file server (BASE-FILE), workstation memory-only re-run (SRL-2018-WKSTN), and live workstation re-ingest (SRL-2018-RD01).
+case across four physical computers, in eight separate investigation runs: workstation
+(BASE-RD-01 — investigated twice, once from the original disk+memory images and once as
+a live re-ingest, SRL-2018-RD01), domain controller (BASE-DC), file server (BASE-FILE),
+and a second, distinct workstation examined memory-only (SRL-2018-WKSTN).
 
 > **Important** — CaseFile is an autonomous investigation assistant, not a replacement
 > for examiner judgment. The AI accelerates analysis; the examiner must review and
@@ -84,23 +86,108 @@ the system is now stable on those classes of failure.
 
 ---
 
+## Corrections, December 2026
+
+SANS found that submissions which documented their own mistakes scored better than
+submissions that claimed to be perfect. In that spirit, and following CaseFile's own
+CONFIRMED / INFERRED / HYPOTHESIS rule for findings, here is what was wrong in this
+repo's own documentation, verified against the actual code, reports, and JSON files
+(not from memory), plus one item that is still open. Nothing below has been deleted
+from where it originally appeared — this section documents the corrections; it doesn't
+retroactively rewrite the record.
+
+- **CONFIRMED — "5 hosts" was wrong; it's 4 computers.** `docs/dataset.md`'s own
+  coverage matrix lists `SRL-2018` (BASE-RD-01) and `SRL-2018-RD01` (`base-rd-01`,
+  live run) with the *identical* disk and memory image filenames
+  (`base-rd-01-cdrive.E01`, `base-rd01-memory.img`) — it's the same physical machine,
+  investigated twice (once from the original images, once as a live re-ingest on
+  2026-06-12), not two different hosts. The real count is **4 computers** (RD-01, DC,
+  FILE, WKSTN) across **8 investigation runs**. This repo's README and `docs/dataset.md`
+  have been corrected. The same "5 hosts" / "5/5" phrasing is still uncorrected in `DEVPOST_TEXT.md`,
+  `DEVPOST_ACCURACY.md`, `docs/accuracy_report.md`, and `docs/judge_prep_final.md` —
+  those are frozen hackathon-submission artifacts and were left as originally
+  submitted rather than silently edited after the fact.
+
+- **OPEN QUESTION — "run 77 of 107."** I searched this repository's git history (240
+  commits), `audit/mcp.jsonl` (23,907 lines), `audit/ralph.jsonl`, every report, every
+  result file, and `analysis/progress.txt`, and found no occurrence of "107" or "77 of
+  107" anywhere — not as a run count, a claim count, a session number, or a line
+  count. I'm not filling this in with a guess. If this refers to something in your
+  physical SANS FOR508 case papers (an exercise number, a page, a run index in the
+  course's own materials) rather than something in this repository, I need you to
+  point me at it before I can either add the missing run or state concretely why it
+  was left out.
+
+- **HYPOTHESIS — the case clues may be dated 2023, not 2018.** Every in-repo timestamp
+  (file-system metadata inside the disk/memory images, e.g. `2018-05-07T19:29:07Z` for
+  the LARIAT service install) says 2018, and the case is named `SRL-2018` throughout
+  this codebase (`prd.json`, `CLAUDE.md`, all report filenames). Public sources about
+  SANS FOR508's "Stark Research Labs" scenario (the same case family this appears to
+  be drawn from) describe a substantial FOR508 course material update in 2023, and one
+  independent public write-up of this same scenario states the incident was "declared
+  on 2023-01-24." I cannot confirm from inside this repo whether `prd.json`'s IOC list
+  (`known_iocs`, `suspicious_patterns`) and the case debrief behind
+  `ground_truth_CRIMSON_OSPREY.json` were drawn from a 2018-dated version of the case
+  or the 2023 course update — only your physical SANS case papers can settle that.
+  Treat the 2018 timestamps in this repo as the disk image's internal clock, not
+  necessarily the course material's publication date, until you've checked.
+
+- **CONFIRMED — `ground_truth_CRIMSON_OSPREY.json` no longer says "manually verified."**
+  Its `description` field read *"Manually verified against case debrief"* — an
+  overclaim; the six checkpoints were transcribed from the debrief, not independently
+  re-verified against original SANS materials. The field has been corrected in place;
+  the original wording is quoted here rather than silently disappearing.
+
+- **CONFIRMED — `subject_srv.exe` is already correctly identified as the investigator's
+  tool, not the attacker's.** This one didn't need fixing: `reports/CRIMSON_OSPREY_findings.md`
+  (executive summary, and finding `F-sansproject-011`) and `reports/SRL_2018_DC_investigation.md`
+  (line 20) both already state it's the legitimate F-Response Tactical IR agent —
+  cross-correlated via Prefetch (`SUBJECT_SRV.EXE-3C028E74.pf`), memory (PID 1096,
+  child of `services.exe`), and EventLog EID 7045 (`Service "F-Response Subject"`).
+
+- **CONFIRMED — LARIAT is mischaracterized as attacker persistence; it's MIT Lincoln
+  Laboratory's traffic-generation testbed.** `reports/CRIMSON_OSPREY_findings.md`
+  (executive summary and finding `F-sansproject-008`, "Persistence via LARIAT...")
+  and `reports/SRL_2018_DC_findings_session16.md` (line 179) both list LARIAT
+  alongside Cobalt Strike as attacker-installed persistence. But the service's own
+  recorded executable path is `"C:\Program Files (x86)\Lincoln\LARIAT\tools\prunsrv.exe"
+  //RS//LARIAT` — the `Lincoln` directory is itself a strong internal clue. LARIAT
+  (Lincoln Adaptable Real-time Information Assurance Testbed) is a real tool built by
+  MIT Lincoln Laboratory, publicly documented since 2002, that generates realistic
+  background user traffic for security-tool evaluation and red/blue-team ranges — see
+  [ll.mit.edu](https://www.ll.mit.edu/) and the IEEE/DARPA-evaluation literature on
+  LARIAT. It is very likely pre-existing range/exercise infrastructure that was present
+  on the host before the intrusion, not something the attacker installed. The original
+  findings have not been edited (preserving the session record); this note flags that
+  `F-sansproject-008`'s persistence claim should be read as STUN.exe + the two
+  "Microsoft Advanced API" services only, with LARIAT removed from the attacker's
+  column pending re-confirmation in a corrected finding.
+
+- **CONFIRMED — three counts were out of date.** Tier 2 verified claims were 3 for the
+  DC case and 19 in total; they are now **11** and **27**. The verifier used to pass a
+  claim when it could not read the CSV, and two DC CSVs had never been committed.
+  `results/SRL-2018-DC_session19.json` still records 3, as it did at the time. Tests:
+  672, now **683**. Knowledge records: 260, now **259** (one case-specific record removed).
+
+---
+
 ## Results
 
-Post-correction grounding verification across all eight investigations (five hosts) from the CRIMSON OSPREY case:
+Post-correction grounding verification across all eight investigation runs on four computers (see [Corrections, December 2026](#corrections-december-2026)) from the CRIMSON OSPREY case:
 
 Evidence types covered. Three disk + memory pairs (workstation BASE-RD-01, domain controller BASE-DC, file server BASE-FILE) plus one memory-only investigation (base-wkstn-01, on a clean SIFT OVA), plus four live re-runs on clean SIFT Workstation 2024.4 OVA (2026-06-12 and 2026-06-13). All cases were sourced from the same SRL-2018 CRIMSON OSPREY intrusion. The memory-only cases demonstrate that CaseFile's grounding architecture works for live-acquisition forensics — not just disk artifacts — including transparent traceability gaps when Volatility3's symbol resolution fails on a specific Windows build.
 
 | Dataset | Host role | Claims | Grounded | Tier 2 | Halluc. | verify.sh |
 |---|---|---|---|---|---|---|
 | SRL-2018 | Workstation (disk+mem) | 10 | 10 (100%) | 7 | 0.0% | ✅ fixture |
-| SRL-2018-DC | Domain Controller | 12 | 12 (100%) | 3 | 0.0% | ✅ fixture |
+| SRL-2018-DC | Domain Controller | 12 | 12 (100%) | 11 | 0.0% | ✅ fixture |
 | SRL-2018-FILE | File Server | 9 | 7 (77.8%) | 6 | 0.0% | ✅ fixture |
 | SRL-2018-WKSTN | base-wkstn-01 (memory only) | 10 | 6 (60.0%) | 3 | 0.0% | ✅ fixture |
 | SRL-2018-RD01 | base-rd-01 (live, 2026-06-12) | 14 | 14 (100%) | — | 0.0% | live re-run |
 | SRL-2018-FILE (live) | File Server (mem-only, 06-13) | 15 | 3 (20.0%) | 0 | 0.0% | live re-run |
 | SRL-2018-WKSTN (live) | Workstation (mem-only, 06-13) | 12 | 8 (66.7%) | 0 | 0.0% | live re-run |
 | SRL-2018 (live) | Workstation (disk+mem, 06-13) | 14 | 14 (100%) | 0 | 0.0% | live re-run |
-| **Aggregate** | **5 hosts, 8 investigations** | **96** | **74 (77.1%)** | **19** | **0.0%** | **41 reproducible** |
+| **Aggregate** | **4 computers, 8 investigation runs** | **96** | **74 (77.1%)** | **27** | **0.0%** | **41 reproducible** |
 
 Reproducible core: the four `✅ fixture` rows (41 claims) reproduce from a fresh clone via `bash verify.sh`, no raw evidence required. The four live re-runs add breadth (live SIFT OVA, real token capture) and are documented with sanitized audit samples in `results/`. Hallucination rate = CONTRADICTED / total = 0.0% on every dataset.
 
@@ -178,7 +265,7 @@ directory. The agent cannot bypass the grounding verifier because the verifier
 runs as a separate, deterministic post-investigation step that exits non-zero on
 any contradicted claim.
 
-CaseFile's measured hallucination rate: **0.0%** — 0 contradicted across the 41-claim reproducible core and across all 96 claims on five hosts.
+CaseFile's measured hallucination rate: **0.0%** — 0 contradicted across the 41-claim reproducible core and across all 96 claims on four computers (eight investigation runs).
 
 > **Note on SRL-2018-FILE grounding (77.8%):** Two claims are marked UNGROUNDED because
 > the audit entry lacked a `csv_files` field — the Amcache and MFT parsers produced 0
@@ -449,7 +536,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 | `record_timeline_event()` | — | Add event to investigation timeline |
 | `export_findings()` | — | ECS/OCSF-compatible export |
 | `generate_accuracy_report()` | — | CFA-Bench checkpoint scoring |
-| `search_knowledge()` | TF-IDF | Forensic RAG — 260 curated records |
+| `search_knowledge()` | TF-IDF | Forensic RAG — 259 curated records |
 | `get_knowledge_stats()` | — | RAG index statistics |
 
 ---
@@ -458,7 +545,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 672 passed
+# 683 passed
 ```
 
 ---
@@ -504,7 +591,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       672 tests
+├── tests/                       683 tests
 └── LICENSE                      MIT
 ```
 

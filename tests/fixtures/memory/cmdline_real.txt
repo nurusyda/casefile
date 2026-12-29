@@ -128,6 +128,6 @@ PID	Process	Args
 11948	WmiPrvSE.exe	C:\WINDOWS\system32\wbem\wmiprvse.exe
 1424	rundll32.exe	-
 7552	rundll32.exe	-
-1096	subject_srv.ex	C:\windows\subject_srv.exe -s "base-hunt.shieldbase.lan:5682" -l 3262 -v "F-Response Subject" -k "155522845"
+1096	subject_srv.ex	C:\windows\subject_srv.exe -s "base-hunt.shieldbase.lan:5682" -l 3262 -v "F-Response Subject" -k "[REDACTED]"
 6952	WmiApSrv.exe	C:\WINDOWS\system32\wbem\WmiApSrv.exe
 7352	backgroundTask	-

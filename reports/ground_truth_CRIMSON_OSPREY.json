@@ -1,6 +1,6 @@
 {
   "case_id": "CRIMSON_OSPREY",
-  "description": "Ground truth for SRL-2018 CRIMSON OSPREY case. Manually verified against case debrief.",
+  "description": "Ground truth for SRL-2018 CRIMSON OSPREY case. Checkpoints transcribed from the case debrief by the project team; not independently re-verified against original SANS course materials for this submission. See 'Corrections, December 2026' in README.md (this field previously said 'Manually verified against case debrief').",
   "checkpoints": [
     {
       "id": "CP1",

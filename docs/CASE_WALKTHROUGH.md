@@ -104,7 +104,7 @@ record_finding(
             "invocation_id": "33c87d3b-75db-486c-b9c4-09567dcc2003",
             "claim": "subject_srv.exe process spawned at 2018-09-06T19:25:36Z",
             "exact_value": "C:\\Windows\\subject_srv.exe C:\\windows\\subject_srv.exe -s
-              \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"155522845\""
+              \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"[REDACTED]\""
         }
     ],
     claim_confidence="MEDIUM"
@@ -201,7 +201,7 @@ claim_text:  "tool='EvtxECmd' claim='subject_srv.exe process spawned at
 
 **Tier 2**: The verifier searches the CSV for:
 ```
-C:\Windows\subject_srv.exe C:\windows\subject_srv.exe -s "base-hunt.shieldbase.lan:5682" -l 3262 -v "F-Response Subject" -k "155522845"
+C:\Windows\subject_srv.exe C:\windows\subject_srv.exe -s "base-hunt.shieldbase.lan:5682" -l 3262 -v "F-Response Subject" -k "[REDACTED]"
 ```
 This is the full command-line string from the EID 4688 event in the CSV's
 `PayloadData1` column.

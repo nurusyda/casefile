@@ -3,8 +3,8 @@
 ## Source
 
 SANS FOR508 SRL-2018 "CRIMSON OSPREY" case, publicly distributed with the SANS
-FOR508 course. The agent was tested across **five investigations spanning five
-distinct hosts** from the same intrusion. Three investigations used full disk +
+FOR508 course. The agent was tested across **five investigations on four distinct
+computers** from the same intrusion (BASE-RD-01 was investigated twice). Three investigations used full disk +
 memory pairs; one was a memory-only acquisition; one was a live re-ingest of the
 workstation E01 (2026-06-12).
 
