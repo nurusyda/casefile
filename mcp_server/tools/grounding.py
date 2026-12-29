@@ -149,11 +149,11 @@ class ClaimVerification:
 
     status: Literal["GROUNDED", "ATTESTED_ONLY", "UNGROUNDED", "CONTRADICTED", "INFERRED_LABELED"]
     """
-    GROUNDED         — claim confirmed against audit log metadata, and any
-                       quoted exact_value was found in the tool's CSV.
-    ATTESTED_ONLY    — the tool call is in the audit log, but the claim quotes
-                       an exact_value and the entry has no csv_files to compare
-                       it with (e.g. Volatility3). The value is unchecked.
+    GROUNDED         — the quoted exact_value was found in the tool's CSV, or,
+                       with no exact_value, an audit_field check on a cited
+                       invocation_id records the very result the claim states.
+    ATTESTED_ONLY    — the tool call is in the audit log, but nothing checked
+                       what the claim says.
     UNGROUNDED       — tool or invocation_id not found in audit log,
                        or checked audit_field is absent — cannot confirm.
     CONTRADICTED     — tool found but audit_field value does not match
@@ -392,6 +392,46 @@ def _check_audit_field(
         f"{audit_field} = {value!r} "
         f"{'contains' if match else 'does not contain'} {expected!r}"
     )
+
+
+# ---------------------------------------------------------------------------
+# _audit_field_proves — may a claim with no exact_value count as GROUNDED?
+# ---------------------------------------------------------------------------
+
+# Results a tool computed.  Inputs (params.*) and paths prove nothing.
+_PROVABLE_FIELDS = frozenset({"verdict", "host_type", "parsed_record_count"})
+# Wording that adds a second statement the check cannot see.
+_SECOND_STATEMENT = (";", " \u2014 ", " -- ", " due to ", " because ")
+
+
+def _audit_field_proves(entry: dict, audit_field: str, audit_expected: str, claim: str) -> bool:
+    """True only when the claim states the very result the audit entry records.
+
+    A passing check is not enough: "parsed_record_count > 0" passes for any
+    claim at all about a tool that returned something.
+    """
+    if audit_field not in _PROVABLE_FIELDS or audit_field not in entry:
+        return False
+    expected = audit_expected.strip().removeprefix("==").strip()
+    value = str(entry[audit_field])
+    text = claim.lower()
+    if not expected or value.lower() != expected.lower():
+        return False
+    if any(marker in text for marker in _SECOND_STATEMENT):
+        return False
+    token = re.escape(value.lower())
+    if audit_field == "parsed_record_count":
+        # For these two tools the count is sources or indicators, not records.
+        if entry.get("tool") in ("correlate_evidence", "detect_host_type"):
+            return False
+        return bool(re.search(rf"(?<![\w.]){token}\s+(?:total\s+|live\s+)?(?:records?|entries)\b", text))
+    if not re.search(rf"(?<!not )(?<!\w){token}(?!\w)", text):
+        return False
+    if audit_field == "verdict":
+        # A verdict is about one process, so the claim has to name it.
+        process = str((entry.get("params") or {}).get("process_name") or "").lower()
+        return bool(process) and bool(re.search(rf"(?<![\w.]){re.escape(process)}(?!\w)", text))
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -647,8 +687,9 @@ def verify_finding_claims(
       2. Metadata check: if audit_field + audit_expected supplied,
          verify the field value in the entry satisfies the expectation.
 
-    GROUNDED     = tool attested AND all audit_field checks pass
-    ATTESTED_ONLY = as above, but exact_value quoted and no CSV to check it
+    GROUNDED     = exact_value found in the CSV, or an audit_field check that
+                   itself proves the claim
+    ATTESTED_ONLY = tool attested, claim content not checked
     UNGROUNDED   = tool not in audit log OR audit_field missing in entry
     CONTRADICTED = tool found BUT audit_field check fails (hallucination)
     INFERRED_LABELED = INFERRED finding with no quotes (acceptable)
@@ -806,14 +847,20 @@ def verify_finding_claims(
                     ))
                 else:
                     _f_note = f"Tool attested and field check passed: {field_note}"
+                    proven = bool(
+                        not exact_value and inv_id
+                        and _audit_field_proves(entry, audit_field, audit_expected, claim_text)
+                    )
                     if exact_value:
                         _f_note += (
                             " exact_value supplied but no valid csv_files in audit"
                             " entry — value not checked."
                         )
+                    elif not proven:
+                        _f_note += " The field check does not prove this claim."
                     claim_results.append(ClaimVerification(
                         claim_text=display,
-                        status="ATTESTED_ONLY" if exact_value else "GROUNDED",
+                        status="GROUNDED" if proven else "ATTESTED_ONLY",
                         supporting_invocation_id=used_inv_id,
                         note=_f_note,
                     ))
@@ -859,10 +906,10 @@ def verify_finding_claims(
                         " — value not checked."
                     )
                 else:
-                    _t1_note += " No exact_value supplied — Tier 1 attestation only."
+                    _t1_note += " No exact_value supplied — only the tool call is attested."
                 claim_results.append(ClaimVerification(
                     claim_text=display,
-                    status="ATTESTED_ONLY" if exact_value else "GROUNDED",
+                    status="ATTESTED_ONLY",
                     supporting_invocation_id=used_inv_id,
                     note=_t1_note,
                 ))

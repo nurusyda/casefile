@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import os
 import json
+import re
 import shlex
 import subprocess
 import time
@@ -25,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from mcp_server.tools._shared import audit_log, run_tool, PathConfinementError, _enforce_case_root
+from mcp_server.tools._shared import audit_log, run_tool, write_result_csv, PathConfinementError, _enforce_case_root
 
 
 # ── Allowed plugins ─────────────────────────────────────────────────────────────
@@ -162,6 +163,12 @@ def _parse_volatility_text(stdout: str) -> list[dict[str, Any]]:
     return records
 
 
+def _save_records_csv(plugin: str, invocation_id: str, records: list[dict[str, Any]]) -> list[str]:
+    # pstree marks tree depth with leading asterisks; strip them so a quoted PID matches.
+    rows = [{k: re.sub(r"^\*+\s*", "", str(v)) for k, v in r.items()} for r in records]
+    return write_result_csv("memory_csv", f"{plugin}_{invocation_id}.csv", rows)
+
+
 # ── Main entry point ────────────────────────────────────────────────────────────
 
 def parse_memory(
@@ -277,6 +284,8 @@ def parse_memory(
                         "plugin": plugin,
                         "image_sha256": image_sha256,
                         "cached": True,
+                        "csv_files": _save_records_csv(
+                            plugin, invocation_id, cached.get("records", [])),
                     },
                 )
                 cached["invocation_id"] = invocation_id
@@ -391,6 +400,7 @@ def parse_memory(
             "image_path": str(image),
             "cached": False,
             "cache_file": str(cache_file),
+            "csv_files": _save_records_csv(plugin, invocation_id, records),
         },
     )
 

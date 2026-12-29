@@ -362,25 +362,25 @@ class TestValidateEvidenceQuotes:
 # ---------------------------------------------------------------------------
 
 class TestVerifyFindingClaims:
-    def test_tool_attested_grounded(self, tmp_path):
-        """Tool appears in audit log → GROUNDED, passed=True."""
+    def test_tool_attested_only(self, tmp_path):
+        """Tool appears in audit log but nothing checks the claim → ATTESTED_ONLY."""
         log_path = _write_audit_log(tmp_path, [_audit_entry("inv_001", "parse_amcache")])
         finding = _confirmed_finding(
             evidence_quotes=[_quote(tool="parse_amcache", invocation_id="inv_001")]
         )
         result = verify_finding_claims(finding, log_path)
         assert result.passed is True
-        assert result.grounded == 1
-        assert result.claims[0].status == "GROUNDED"
+        assert result.attested_only == 1
+        assert result.claims[0].status == "ATTESTED_ONLY"
 
-    def test_tool_by_name_only_grounded(self, tmp_path):
+    def test_tool_by_name_only_is_attested(self, tmp_path):
         """No invocation_id — tool-name attestation sufficient."""
         log_path = _write_audit_log(tmp_path, [_audit_entry("inv_001", "parse_amcache")])
         finding = _confirmed_finding(
             evidence_quotes=[_quote(tool="parse_amcache")]  # no invocation_id
         )
         result = verify_finding_claims(finding, log_path)
-        assert result.grounded == 1
+        assert result.attested_only == 1
         assert result.passed is True
 
     def test_invocation_id_not_found_ungrounded(self, tmp_path):
@@ -402,8 +402,8 @@ class TestVerifyFindingClaims:
         result = verify_finding_claims(finding, log_path)
         assert result.ungrounded == 1
 
-    def test_audit_field_check_grounded(self, tmp_path):
-        """audit_field check passes → GROUNDED."""
+    def test_audit_field_check_alone_is_not_proof(self, tmp_path):
+        """audit_field check passes but does not prove the claim → ATTESTED_ONLY."""
         entry = _audit_entry("inv_001", "parse_amcache", suspicious_count=3)
         log_path = _write_audit_log(tmp_path, [entry])
         finding = _confirmed_finding(evidence_quotes=[
@@ -416,7 +416,7 @@ class TestVerifyFindingClaims:
         ])
         result = verify_finding_claims(finding, log_path)
         assert result.passed is True
-        assert result.grounded == 1
+        assert result.attested_only == 1
         assert "field check passed" in result.claims[0].note
 
     def test_audit_field_check_contradicted(self, tmp_path):
@@ -463,8 +463,8 @@ class TestVerifyFindingClaims:
         assert result.passed is False
         assert result.ungrounded == 1
 
-    def test_multiple_quotes_all_grounded(self, tmp_path):
-        """Multiple quotes, all attested → all GROUNDED."""
+    def test_multiple_quotes_all_attested(self, tmp_path):
+        """Multiple quotes, all attested → all ATTESTED_ONLY."""
         entries = [
             _audit_entry("inv_001", "parse_amcache"),
             _audit_entry("inv_002", "parse_prefetch"),
@@ -477,11 +477,11 @@ class TestVerifyFindingClaims:
         ])
         result = verify_finding_claims(finding, log_path)
         assert result.passed is True
-        assert result.grounded == 2
+        assert result.attested_only == 2
         assert result.total_claims == 2
 
-    def test_mixed_grounded_and_contradicted(self, tmp_path):
-        """One GROUNDED, one CONTRADICTED → passed=False."""
+    def test_mixed_attested_and_contradicted(self, tmp_path):
+        """One ATTESTED_ONLY, one CONTRADICTED → passed=False."""
         entries = [
             _audit_entry("inv_001", "parse_amcache", suspicious_count=3),
             _audit_entry("inv_002", "parse_prefetch", suspicious_count=0),
@@ -496,7 +496,7 @@ class TestVerifyFindingClaims:
         ])
         result = verify_finding_claims(finding, log_path)
         assert result.passed is False
-        assert result.grounded == 1
+        assert result.attested_only == 1
         assert result.contradicted == 1
 
     def test_correlate_evidence_verdict_grounded(self, tmp_path):
@@ -516,7 +516,7 @@ class TestVerifyFindingClaims:
             _quote(
                 tool="correlate_evidence",
                 invocation_id="inv_corr_001",
-                claim="verdict is CONFIRMED_RUNNING",
+                claim="subject_srv.exe verdict is CONFIRMED_RUNNING",
                 audit_field="verdict",
                 audit_expected="== CONFIRMED_RUNNING",
             )
@@ -530,14 +530,14 @@ class TestVerifyFindingClaims:
         with pytest.raises(GroundingError, match="not found"):
             verify_finding_claims(finding, str(tmp_path / "missing.jsonl"))
 
-    def test_hallucination_rate_zero_all_grounded(self, tmp_path):
+    def test_hallucination_rate_zero_when_only_attested(self, tmp_path):
         log_path = _write_audit_log(tmp_path, [_audit_entry("inv_001")])
         finding = _confirmed_finding(
             evidence_quotes=[_quote(invocation_id="inv_001")]
         )
         result = verify_finding_claims(finding, log_path)
         assert result.hallucination_rate == 0.0
-        assert result.grounding_rate == 1.0
+        assert result.grounding_rate == 0.0
 
     def test_uses_id_key_for_finding_id(self, tmp_path):
         """Stored record uses 'id' — verifier still works."""
@@ -968,7 +968,7 @@ class TestVerifyFindingClaimsTier2AttestedBranch:
         assert result.passed is False
         assert "HALLUCINATION DETECTED (Tier 2)" in result.claims[0].note
 
-    def test_no_exact_value_falls_through_to_tier1_grounded(self, tmp_path):
+    def test_no_exact_value_is_attested_only(self, tmp_path):
         from mcp_server.tools.grounding import verify_finding_claims
         audit, inv_id = self._make_audit_log(tmp_path, "Name\nlegit.exe\n")
         finding = {
@@ -981,7 +981,7 @@ class TestVerifyFindingClaimsTier2AttestedBranch:
             }],
         }
         result = verify_finding_claims(finding, str(audit))
-        assert result.grounded == 1
+        assert result.attested_only == 1
         assert result.contradicted == 0
         note = result.claims[0].note
         assert "Tier 1" in note or "attested" in note.lower()
@@ -1174,10 +1174,10 @@ class TestAttestedOnly:
         })
         assert result.claims[0].status == "ATTESTED_ONLY"
 
-    def test_claim_that_quotes_no_value_stays_grounded(self, tmp_path):
+    def test_claim_that_quotes_no_value_is_attested_only_too(self, tmp_path):
         result = self._result(tmp_path, {})
-        assert result.claims[0].status == "GROUNDED"
-        assert result.attested_only == 0
+        assert result.claims[0].status == "ATTESTED_ONLY"
+        assert result.attested_only == 1
 
     def test_report_counts_it_separately(self, tmp_path):
         from mcp_server.tools.grounding import build_claim_accuracy_report
@@ -1206,6 +1206,48 @@ class TestAttestedOnly:
                                  env=env, capture_output=True, text=True, timeout=60)
             assert run.returncode == 0, run.stdout + run.stderr
             assert "attested_only=1" in run.stdout
+
+
+# ===========================================================================
+# No exact_value: GROUNDED only when the audit_field check states the claim
+# ===========================================================================
+
+_CORR = {"tool": "correlate_evidence", "params": {"process_name": "subject_srv.exe"},
+         "verdict": "NOT_FOUND", "parsed_record_count": 0}
+_HOST = {"tool": "detect_host_type", "host_type": "MEMORY_ONLY", "parsed_record_count": 1}
+_PSLIST = {"tool": "Volatility3", "parsed_record_count": 0}
+
+
+@pytest.mark.parametrize("entry, field, expected, claim, status", [
+    (_CORR, "verdict", "NOT_FOUND", "subject_srv.exe verdict is NOT_FOUND", "GROUNDED"),
+    (_HOST, "host_type", "== MEMORY_ONLY", "Host classified as MEMORY_ONLY", "GROUNDED"),
+    (_PSLIST, "parsed_record_count", "0", "pslist returned 0 records", "GROUNDED"),
+    # a check that passes without saying what the claim says
+    (_PSLIST, "parsed_record_count", ">= 0", "madeup.exe is PID 99999", "ATTESTED_ONLY"),
+    (_PSLIST, "parsed_record_count", "0", "madeup.exe is PID 0", "ATTESTED_ONLY"),
+    # wrong process, negated, or carrying a second statement
+    (_CORR, "verdict", "NOT_FOUND", "madeup.exe verdict is NOT_FOUND", "ATTESTED_ONLY"),
+    (_CORR, "verdict", "NOT_FOUND", "subject_srv.exe is not NOT_FOUND", "ATTESTED_ONLY"),
+    (_CORR, "verdict", "NOT_FOUND",
+     "subject_srv.exe is NOT_FOUND because it was wiped", "ATTESTED_ONLY"),
+    # inputs and counts of sources prove nothing
+    (_CORR, "params.process_name", "subject_srv.exe", "subject_srv.exe ran", "ATTESTED_ONLY"),
+    (_CORR, "parsed_record_count", "0", "found 0 records", "ATTESTED_ONLY"),
+])
+def test_what_an_audit_field_proves(tmp_path, entry, field, expected, claim, status):
+    log_path = _write_audit_log(tmp_path, [{"invocation_id": "inv_p", **entry}])
+    finding = _confirmed_finding(evidence_quotes=[_quote(
+        tool=entry["tool"], invocation_id="inv_p", claim=claim,
+        audit_field=field, audit_expected=expected)])
+    assert verify_finding_claims(finding, log_path).claims[0].status == status
+
+
+def test_proof_needs_a_cited_invocation_id(tmp_path):
+    log_path = _write_audit_log(tmp_path, [{"invocation_id": "inv_p", **_HOST}])
+    finding = _confirmed_finding(evidence_quotes=[_quote(
+        tool="detect_host_type", claim="Host classified as MEMORY_ONLY",
+        audit_field="host_type", audit_expected="MEMORY_ONLY")])
+    assert verify_finding_claims(finding, log_path).claims[0].status == "ATTESTED_ONLY"
 
 
 # ===========================================================================
@@ -1312,7 +1354,7 @@ class TestVerifyFindingClaimsTier2FieldBranch:
         assert result.grounded == 0
         assert "HALLUCINATION DETECTED (Tier 2)" in result.claims[0].note
 
-    def test_field_pass_no_exact_value_tier1_only(self, tmp_path):
+    def test_field_pass_no_exact_value_is_attested_only(self, tmp_path):
         from mcp_server.tools.grounding import verify_finding_claims
         audit, inv_id = self._make_audit_log_with_field(
             tmp_path, "Name\nlegit.exe\n"
@@ -1329,7 +1371,7 @@ class TestVerifyFindingClaimsTier2FieldBranch:
             }],
         }
         result = verify_finding_claims(finding, str(audit))
-        assert result.grounded == 1
+        assert result.attested_only == 1
         assert result.contradicted == 0
 
     def test_field_fail_csv_not_checked(self, tmp_path):

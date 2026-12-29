@@ -683,8 +683,8 @@ def build_srl2018_file():
     expected = {
         "total_claims": result["total_claims"],
         # The session report counted unchecked values as grounded.
-        "grounded": 7,
-        "attested_only": 0,
+        "grounded": 6,
+        "attested_only": 1,
         "ungrounded": result["ungrounded"],
         "contradicted": result["contradicted"],
         "hallucination_rate": result["hallucination_rate"],

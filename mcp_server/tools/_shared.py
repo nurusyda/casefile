@@ -7,6 +7,7 @@ run_tool()    — Runs a subprocess, captures stdout/stderr, logs the invocation
                 callers must parse before surfacing to LLM.
 """
 
+import csv
 import json
 import ntpath
 import os
@@ -173,6 +174,36 @@ def _audit_file() -> Path:
             )
         return target
     return AUDIT_FILE
+
+# Used when no case directory is configured; patched by the tests.
+_RESULT_BASE = _REPO_ROOT / "analysis"
+
+
+def write_result_csv(subdir: str, name: str, rows: list[dict[str, Any]]) -> list[str]:
+    """Save a tool's results so Tier 2 can check quoted values against them.
+
+    Writes under the case's analysis/ folder, because the verifier ignores files
+    outside CASEFILE_CASE_ROOT.  Returns [path] for the audit entry's csv_files,
+    or [] when there is nothing to save or it cannot be written.
+    """
+    if not rows:
+        return []
+    case = os.environ.get("CASEFILE_CASE_ROOT") or os.environ.get("CASEFILE_CASE_DIR")
+    base = Path(case).resolve() / "analysis" if case else _RESULT_BASE
+    out = base / subdir / name
+    if Path("/mnt/evidence").resolve() in out.parents:
+        return []
+    columns = list(dict.fromkeys(key for row in rows for key in row))
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("w", newline="", encoding="utf-8", errors="replace") as fh:
+            writer = csv.DictWriter(fh, fieldnames=columns, restval="")
+            writer.writeheader()
+            writer.writerows(rows)
+    except OSError:
+        return []
+    return [str(out)]
+
 
 # Sentinel used when CASEFILE_EXAMINER env var is not set.
 # Overridden at runtime — never hardcode examiner identity in tool calls.
