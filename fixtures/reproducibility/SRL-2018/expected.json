@@ -1,6 +1,7 @@
 {
   "total_claims": 10,
-  "grounded": 10,
+  "grounded": 7,
+  "attested_only": 3,
   "ungrounded": 0,
   "contradicted": 0,
   "hallucination_rate": 0.0,

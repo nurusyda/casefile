@@ -143,6 +143,7 @@ def collect_grounding_stats() -> dict:
     return {
         "total_claims": data.get("total_claims", 0),
         "grounded": data.get("grounded", 0),
+        "attested_only": data.get("attested_only", 0),
         "ungrounded": data.get("ungrounded", 0),
         "contradicted": data.get("contradicted", 0),
         "hallucination_rate": data.get("hallucination_rate", 0.0),
@@ -289,7 +290,8 @@ def render_markdown(
             "| Metric | Value |",
             "|---|---|",
             f"| Total claims analyzed | {total_claims} |",
-            f"| Tier 1 grounded (tool-attested) | {grounded} |",
+            f"| Grounded | {grounded} |",
+            f"| Attested only (value not checked) | {grounding.get('attested_only', 0)} |",
             f"| Ungrounded | {ungrounded} |",
             f"| Contradicted (value mismatch) | {contradicted} |",
             f"| **Hallucination rate** | **{hallu_rate:.1%}** |",

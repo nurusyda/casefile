@@ -52,6 +52,7 @@ confirmed = [f for f in findings if f.get("confidence") == "CONFIRMED"]
 inferred  = [f for f in findings if f.get("confidence") == "INFERRED"]
 total_claims  = accuracy.get("total_claims", 0)
 grounded      = accuracy.get("grounded", 0)
+attested_only = accuracy.get("attested_only", 0)
 hallucination = accuracy.get("hallucination_rate", 0.0)
 case_name     = case_path.name
 generated_at  = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -213,6 +214,10 @@ html = f'''<!DOCTYPE html>
       <div class="stat-label">Claims grounded</div>
     </div>
     <div class="stat-card">
+      <div class="stat-val" style="color:#ffb830">{attested_only}</div>
+      <div class="stat-label">Attested only (value not checked)</div>
+    </div>
+    <div class="stat-card">
       <div class="stat-val" style="color:#00ff88">{hallucination:.1%}</div>
       <div class="stat-label">Hallucination rate</div>
     </div>
@@ -226,7 +231,7 @@ html = f'''<!DOCTYPE html>
     </div>
   </div>
   <div style="background:#0f1318;border:1px solid #1e2730;border-left:3px solid #00ff88;border-radius:6px;padding:12px 16px;margin-top:12px;font-size:13px;color:#8899aa">
-    <strong style="color:#00ff88">Anti-hallucination verified:</strong> All {grounded} claims grounded against tool output in <code style="color:#4499ff">audit/mcp.jsonl</code> via invocation_id chain. Zero contradicted claims.
+    <strong style="color:#00ff88">Anti-hallucination verified:</strong> {grounded} claims grounded and {attested_only} attested only, against <code style="color:#4499ff">audit/mcp.jsonl</code> via invocation_id chain. Zero contradicted claims.
   </div>
 </div>
 

@@ -147,9 +147,13 @@ class ClaimVerification:
     claim_text: str
     """Human-readable description of the claim being checked."""
 
-    status: Literal["GROUNDED", "UNGROUNDED", "CONTRADICTED", "INFERRED_LABELED"]
+    status: Literal["GROUNDED", "ATTESTED_ONLY", "UNGROUNDED", "CONTRADICTED", "INFERRED_LABELED"]
     """
-    GROUNDED         — claim confirmed against audit log metadata.
+    GROUNDED         — claim confirmed against audit log metadata, and any
+                       quoted exact_value was found in the tool's CSV.
+    ATTESTED_ONLY    — the tool call is in the audit log, but the claim quotes
+                       an exact_value and the entry has no csv_files to compare
+                       it with (e.g. Volatility3). The value is unchecked.
     UNGROUNDED       — tool or invocation_id not found in audit log,
                        or checked audit_field is absent — cannot confirm.
     CONTRADICTED     — tool found but audit_field value does not match
@@ -181,6 +185,7 @@ class VerificationResult:
     passed=False — at least one CONTRADICTED claim. Must be revised.
     UNGROUNDED claims do not set passed=False but appear in the report.
     """
+    attested_only: int = 0
 
     @property
     def hallucination_rate(self) -> float:
@@ -205,6 +210,7 @@ class VerificationResult:
             "ungrounded": self.ungrounded,
             "contradicted": self.contradicted,
             "inferred_labeled": self.inferred_labeled,
+            "attested_only": self.attested_only,
             "grounding_rate": round(self.grounding_rate, 4),
             "hallucination_rate": round(self.hallucination_rate, 4),
             "passed": self.passed,
@@ -642,6 +648,7 @@ def verify_finding_claims(
          verify the field value in the entry satisfies the expectation.
 
     GROUNDED     = tool attested AND all audit_field checks pass
+    ATTESTED_ONLY = as above, but exact_value quoted and no CSV to check it
     UNGROUNDED   = tool not in audit log OR audit_field missing in entry
     CONTRADICTED = tool found BUT audit_field check fails (hallucination)
     INFERRED_LABELED = INFERRED finding with no quotes (acceptable)
@@ -798,16 +805,15 @@ def verify_finding_claims(
                         base_note=f"field check passed ({field_note})",
                     ))
                 else:
-                    # CR9: consistent note — flag when exact_value supplied but unverifiable
                     _f_note = f"Tool attested and field check passed: {field_note}"
-                    if exact_value and not tier2_csv:
+                    if exact_value:
                         _f_note += (
                             " exact_value supplied but no valid csv_files in audit"
-                            " entry — Tier 2 skipped, Tier 1 attestation only."
+                            " entry — value not checked."
                         )
                     claim_results.append(ClaimVerification(
                         claim_text=display,
-                        status="GROUNDED",
+                        status="ATTESTED_ONLY" if exact_value else "GROUNDED",
                         supporting_invocation_id=used_inv_id,
                         note=_f_note,
                     ))
@@ -847,16 +853,16 @@ def verify_finding_claims(
                     f"(invocation_id={used_inv_id!r}, "
                     f"parsed_record_count={entry.get('parsed_record_count')})."
                 )
-                if exact_value and not tier2_csv:
+                if exact_value:
                     _t1_note += (
                         " exact_value supplied but no valid csv_files in audit entry"
-                        " — Tier 2 skipped, Tier 1 attestation only."
+                        " — value not checked."
                     )
-                elif not exact_value:
+                else:
                     _t1_note += " No exact_value supplied — Tier 1 attestation only."
                 claim_results.append(ClaimVerification(
                     claim_text=display,
-                    status="GROUNDED",
+                    status="ATTESTED_ONLY" if exact_value else "GROUNDED",
                     supporting_invocation_id=used_inv_id,
                     note=_t1_note,
                 ))
@@ -865,6 +871,7 @@ def verify_finding_claims(
     ungrounded = sum(1 for c in claim_results if c.status == "UNGROUNDED")
     contradicted = sum(1 for c in claim_results if c.status == "CONTRADICTED")
     inferred_labeled = sum(1 for c in claim_results if c.status == "INFERRED_LABELED")
+    attested_only = sum(1 for c in claim_results if c.status == "ATTESTED_ONLY")
 
     return VerificationResult(
         finding_id=finding_id,
@@ -875,6 +882,7 @@ def verify_finding_claims(
         inferred_labeled=inferred_labeled,
         claims=claim_results,
         passed=(contradicted == 0),
+        attested_only=attested_only,
     )
 
 
@@ -964,6 +972,7 @@ def build_claim_accuracy_report(results: list[VerificationResult]) -> dict:
     ungrounded = sum(r.ungrounded for r in results)
     contradicted = sum(r.contradicted for r in results)
     inferred_labeled = sum(r.inferred_labeled for r in results)
+    attested_only = sum(r.attested_only for r in results)
     all_passed = all(r.passed for r in results)
 
     return {
@@ -972,6 +981,7 @@ def build_claim_accuracy_report(results: list[VerificationResult]) -> dict:
         "ungrounded": ungrounded,
         "contradicted": contradicted,
         "inferred_labeled": inferred_labeled,
+        "attested_only": attested_only,
         "grounding_rate": round(grounded / total, 4) if total else 1.0,
         "hallucination_rate": round(contradicted / total, 4) if total else 0.0,
         "all_passed": all_passed,

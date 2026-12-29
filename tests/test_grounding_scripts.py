@@ -137,6 +137,7 @@ _MOCK_GROUNDING_CLEAN = textwrap.dedent("""\
         contradicted: int
         claims: List[ClaimVerification] = field(default_factory=list)
         passed: bool = True
+        attested_only: int = 0
 
     def verify_finding_claims(finding, audit_log_path):
         fid = finding.get("id") or finding.get("finding_id", "<unknown>")
@@ -210,6 +211,7 @@ _MOCK_GROUNDING_CONTRADICTED = textwrap.dedent("""\
         contradicted: int
         claims: List[ClaimVerification] = field(default_factory=list)
         passed: bool = False
+        attested_only: int = 0
 
     def verify_finding_claims(finding, audit_log_path):
         fid = finding.get("id") or finding.get("finding_id", "<unknown>")
@@ -283,6 +285,7 @@ _MOCK_GROUNDING_RAISES = textwrap.dedent("""\
         contradicted: int
         claims: List[ClaimVerification] = field(default_factory=list)
         passed: bool = True
+        attested_only: int = 0
 
     def verify_finding_claims(finding, audit_log_path):
         raise RuntimeError("simulated verifier crash")
