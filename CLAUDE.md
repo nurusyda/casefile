@@ -365,7 +365,8 @@ Rules:
    - WRONG: `"exact_value": "2020-01-01T06:37:24Z"` — ISO 8601 format, but CSV uses `2020-01-01 06:37:24` (space, no Z)
    - CORRECT: `"exact_value": "example.exe"` (Name column)
    - CORRECT: `"exact_value": "da39a3ee5e6b4b0d3255bfef95601890afd80709"` (SHA1 column)
-   - CORRECT: `"exact_value": "2020-01-01 06:37:24"` (FileKeyLastWriteTimestamp — copy exactly as shown in CSV)
+   - WRONG: `"exact_value": "2020-01-01 06:37:24"` on its own — a time alone proves nothing
+   - CORRECT: `"exact_values": ["example.exe", "2020-01-01 06:37:24"]` (a time with another cell from the SAME row, copied exactly as shown in the CSV)
    - Tool summary fields like total_entries, entries_capped are NOT in the CSV — never use them as exact_value
 4. For RECmd: use `ValueName`, `ValueData`, or `LastWriteTimestamp` field values verbatim.
 5. For MFTECmd: use `FileName`, `Created0x10`, or `FullPath` field values verbatim.
