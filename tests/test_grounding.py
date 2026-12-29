@@ -1029,6 +1029,141 @@ class TestVerifyFindingClaimsTier2AttestedBranch:
 
 
 # ===========================================================================
+# Tier 2: unreadable CSV must NOT certify the claim
+#
+# Regression tests for the fail-open defect: when csv_files was present and
+# exact_value was supplied but every cited CSV was skipped (oversized,
+# missing/unreadable, or outside CASEFILE_CASE_ROOT), the verifier returned
+# GROUNDED with a "Tier 1 attestation only" note. That counted unverified
+# values toward the published grounding rate. Correct status is UNGROUNDED:
+# CONTRADICTED would be wrong (no evidence against the claim) but so is
+# certifying it (no evidence for it).
+# ===========================================================================
+
+class TestTier2UnreadableCsvIsUngrounded:
+
+    def _audit_with_csv_files(self, tmp_path, csv_files):
+        import json
+        inv_id = "inv_unreadable001"
+        audit = tmp_path / "mcp.jsonl"
+        entry = {
+            "invocation_id": inv_id,
+            "tool": "parse_amcache",
+            "ts": "2026-12-29T10:00:00Z",
+            "examiner": "test",
+            "cmd": "AmcacheParser",
+            "returncode": 0,
+            "stdout_lines": 1,
+            "stderr_excerpt": "",
+            "parsed_record_count": 5,
+            "duration_ms": 200,
+            "csv_files": [str(p) for p in csv_files],
+        }
+        audit.write_text(json.dumps(entry) + "\n")
+        return audit, inv_id
+
+    def _finding(self, inv_id, exact_value="csrss.exe"):
+        return {
+            "id": "F-tier2-001",
+            "confidence": "CONFIRMED",
+            "evidence_quotes": [{
+                "tool": "parse_amcache",
+                "claim": "csrss.exe present in Amcache",
+                "invocation_id": inv_id,
+                "exact_value": exact_value,
+            }],
+        }
+
+    def test_missing_csv_file_is_ungrounded_not_grounded(self, tmp_path):
+        """Cited CSV does not exist on disk — cannot verify, must not certify."""
+        from mcp_server.tools.grounding import verify_finding_claims
+        audit, inv_id = self._audit_with_csv_files(
+            tmp_path, [tmp_path / "does_not_exist.csv"]
+        )
+        result = verify_finding_claims(self._finding(inv_id), str(audit))
+        assert result.ungrounded == 1
+        assert result.grounded == 0
+        assert result.contradicted == 0, "absence of a readable CSV is not a fabrication"
+        assert "could not run" in result.claims[0].note
+
+    def test_oversized_csv_is_ungrounded_not_grounded(self, tmp_path, monkeypatch):
+        """CSV above the size guard is skipped — skipping must cost the claim."""
+        from mcp_server.tools import grounding
+        csv_path = tmp_path / "huge.csv"
+        csv_path.write_text("Name\ncsrss.exe\n", encoding="utf-8")
+        # Shrink the guard rather than writing a 512 MB file.
+        monkeypatch.setattr(grounding, "_MAX_CSV_BYTES", 4)
+        audit, inv_id = self._audit_with_csv_files(tmp_path, [csv_path])
+        result = grounding.verify_finding_claims(self._finding(inv_id), str(audit))
+        assert result.ungrounded == 1
+        assert result.grounded == 0
+        assert result.contradicted == 0
+
+    def test_csv_outside_case_root_is_ungrounded(self, tmp_path, monkeypatch):
+        """CSV outside CASEFILE_CASE_ROOT is skipped — claim stays unverified."""
+        from mcp_server.tools.grounding import verify_finding_claims
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        csv_path = outside / "amcache.csv"
+        csv_path.write_text("Name\ncsrss.exe\n", encoding="utf-8")
+        case_root = tmp_path / "case"
+        (case_root / "audit").mkdir(parents=True)
+        audit, inv_id = self._audit_with_csv_files(case_root, [csv_path])
+        monkeypatch.setenv("CASEFILE_CASE_ROOT", str(case_root))
+        result = verify_finding_claims(self._finding(inv_id), str(audit))
+        assert result.ungrounded == 1
+        assert result.grounded == 0
+        assert result.contradicted == 0
+
+    def test_readable_csv_still_grounds_normally(self, tmp_path):
+        """Control: a readable CSV containing the value still passes Tier 2."""
+        from mcp_server.tools.grounding import verify_finding_claims
+        csv_path = tmp_path / "amcache.csv"
+        csv_path.write_text("Name,SHA1\ncsrss.exe,abc123\n", encoding="utf-8")
+        audit, inv_id = self._audit_with_csv_files(tmp_path, [csv_path])
+        result = verify_finding_claims(self._finding(inv_id), str(audit))
+        assert result.grounded == 1
+        assert result.ungrounded == 0
+        assert "Tier 2 CSV check passed" in result.claims[0].note
+
+    def test_readable_csv_without_value_still_contradicts(self, tmp_path):
+        """Control: a readable CSV lacking the value is still CONTRADICTED."""
+        from mcp_server.tools.grounding import verify_finding_claims
+        csv_path = tmp_path / "amcache.csv"
+        csv_path.write_text("Name,SHA1\nexplorer.exe,def456\n", encoding="utf-8")
+        audit, inv_id = self._audit_with_csv_files(tmp_path, [csv_path])
+        result = verify_finding_claims(self._finding(inv_id), str(audit))
+        assert result.contradicted == 1
+        assert result.grounded == 0
+
+
+# ===========================================================================
+# Tool name resolution — generic MCP prefix strip
+# ===========================================================================
+
+class TestResolveToolNamePrefixStrip:
+
+    def test_prefixed_parser_resolves_to_backend_name(self):
+        from mcp_server.tools.grounding import _resolve_tool_name
+        assert _resolve_tool_name("mcp__casefile__parse_prefetch") == "pyscca"
+
+    def test_prefixed_tool_without_alias_entry_still_resolves(self):
+        """The bug class 891956b patched three instances of: any registered
+        tool cited in prefixed form must resolve, not only the hardcoded few."""
+        from mcp_server.tools.grounding import _resolve_tool_name
+        assert _resolve_tool_name("mcp__casefile__parse_usn_journal") == "parse_usn_journal"
+        assert _resolve_tool_name("mcp__casefile__check_timeline_contradictions") == (
+            "check_timeline_contradictions"
+        )
+
+    def test_unprefixed_and_unknown_names_pass_through(self):
+        from mcp_server.tools.grounding import _resolve_tool_name
+        assert _resolve_tool_name("pyscca") == "pyscca"
+        assert _resolve_tool_name("unknown_tool") == "unknown_tool"
+        assert _resolve_tool_name("") == ""
+
+
+# ===========================================================================
 # Tier 2: verify_finding_claims — audit_field satisfied + exact_value
 # ===========================================================================
 

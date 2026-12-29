@@ -12,6 +12,7 @@ import ntpath
 import os
 import subprocess
 import shlex
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -76,17 +77,39 @@ def _discover_memory_image(case_path: Path) -> Optional[Path]:
     return None
 
 
+#: Set once the "running unconfined" warning has been emitted, so a dev-mode
+#: run logs it a single time instead of on every path check.
+_CONFINEMENT_WARNED = False
+
+
 def _enforce_case_root(path: Path) -> None:
     """Raise PathConfinementError if path escapes CASEFILE_CASE_ROOT (when set).
 
-    When CASEFILE_CASE_ROOT is unset the function is a no-op (dev/test mode).
+    When CASEFILE_CASE_ROOT is unset the function is a no-op (dev/test mode)
+    and the process therefore has NO path confinement at all — every parser
+    can read and write anywhere it has OS permission for.  That is a
+    configuration property, not an architectural one, so the first time it
+    happens we say so on stderr rather than letting a run look confined when
+    it is not.  ralph.sh and verify.sh both set the variable.
+
     Security-sensitive: all parser tools delegate path confinement here.
     """
+    global _CONFINEMENT_WARNED
     case_root_env = os.environ.get("CASEFILE_CASE_ROOT")
     if not case_root_env:
         if "CASEFILE_CASE_ROOT" in os.environ:
             raise PathConfinementError(
                 "CASEFILE_CASE_ROOT is set but empty — path confinement cannot be applied"
+            )
+        if not _CONFINEMENT_WARNED:
+            _CONFINEMENT_WARNED = True
+            print(
+                "[casefile] WARNING: CASEFILE_CASE_ROOT is not set — path "
+                "confinement is INACTIVE for this process. Parser inputs and "
+                "outputs are not restricted to a case directory. Set "
+                "CASEFILE_CASE_ROOT before running against real evidence.",
+                file=sys.stderr,
+                flush=True,
             )
         return
     root = Path(case_root_env).resolve()

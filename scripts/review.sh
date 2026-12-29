@@ -60,6 +60,17 @@ collect_files() {
     fi
 }
 
+# Case material is never sent to the review API.
+is_case_data() {
+    local rel
+    rel=$(realpath -m --relative-to="$REPO_ROOT" -- "$1") || return 0
+    rel="/${rel,,}"
+    case "$rel" in
+        */fixtures/*|*/reports/*|*/results/*|*.csv|*.jsonl) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 main() {
     collect_files "$@"
 
@@ -72,6 +83,11 @@ main() {
     mkdir -p "$(dirname "$AUDIT_FILE")"
 
     for file in "${FILES[@]}"; do
+        if is_case_data "$file"; then
+            echo "Skipping case data: $file"
+            continue
+        fi
+
         # Robust binary check: only review text files
         if ! file -b --mime-type "$file" | grep -q "^text/"; then
             echo "Skipping binary file: $file"

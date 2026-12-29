@@ -89,19 +89,35 @@ def ensure_git_repo() -> None:
         die("Not inside a git repository. cd into your project root first.")
 
 
+# Case material is never sent to the review API.
+_SKIP_DIRS = ("fixtures", "reports", "results")
+_SKIP_SUFFIXES = (".csv", ".jsonl")
+_DIFF_EXCLUDES = [
+    *(f":(top,exclude,glob,icase)**/{d}/**" for d in _SKIP_DIRS),
+    *(f":(top,exclude,glob,icase)**/*{s}" for s in _SKIP_SUFFIXES),
+]
+
+
+def _is_case_data(path: str) -> bool:
+    p = Path(path)
+    return p.suffix.lower() in _SKIP_SUFFIXES or any(
+        part.lower() in _SKIP_DIRS for part in p.parts[:-1]
+    )
+
+
 def capture_diff(mode: str) -> tuple[str, str]:
     """Return (diff_text, summary) for the requested mode."""
     if mode == "staged":
-        diff  = run_git(["diff", "--cached", "--no-color", "-U5"])
-        files = run_git(["diff", "--cached", "--name-status"]).strip()
+        diff  = run_git(["diff", "--cached", "--no-color", "-U5", "--", *_DIFF_EXCLUDES])
+        files = run_git(["diff", "--cached", "--name-status", "--", *_DIFF_EXCLUDES]).strip()
         label = "STAGED CHANGES (git diff --cached)"
     elif mode == "unstaged":
-        diff  = run_git(["diff", "--no-color", "-U5"])
-        files = run_git(["diff", "--name-status"]).strip()
+        diff  = run_git(["diff", "--no-color", "-U5", "--", *_DIFF_EXCLUDES])
+        files = run_git(["diff", "--name-status", "--", *_DIFF_EXCLUDES]).strip()
         label = "UNSTAGED CHANGES (git diff)"
     elif mode == "all":
-        diff  = run_git(["diff", "HEAD", "--no-color", "-U5"])
-        files = run_git(["diff", "HEAD", "--name-status"]).strip()
+        diff  = run_git(["diff", "HEAD", "--no-color", "-U5", "--", *_DIFF_EXCLUDES])
+        files = run_git(["diff", "HEAD", "--name-status", "--", *_DIFF_EXCLUDES]).strip()
         label = "ALL UNCOMMITTED CHANGES (git diff HEAD)"
     else:
         die(f"Unknown diff mode: {mode}")
@@ -124,6 +140,8 @@ def _changed_files(mode: str, py_only: bool = False) -> list[str]:
         parts = line.split("\t")
         if len(parts) >= 2 and parts[0] != "D":
             f = parts[-1]
+            if _is_case_data(f):
+                continue
             if py_only and not f.endswith(".py"):
                 continue
             files.append(f)
@@ -306,13 +324,14 @@ def deep_scan(model: str) -> None:
         py_files = sorted(
             f for f in result.stdout.splitlines()
             if not any(seg in f for seg in ("venv/", "__pycache__", ".git/", "patch_"))
+            and not _is_case_data(f)
         )
     except (subprocess.CalledProcessError, FileNotFoundError):
         # Fallback: glob from repo root
         py_files = sorted(glob.glob("**/*.py", recursive=True))
         py_files = [f for f in py_files if not any(
             seg in f for seg in ("venv/", "__pycache__", ".git/", "patch_")
-        )]
+        ) and not _is_case_data(f)]
     if not py_files:
         print("No .py files found.")
         return
@@ -965,7 +984,7 @@ def build_auto_context() -> str:
             )
             if _ns.returncode == 0:
                 for _f in _ns.stdout.splitlines():
-                    if _f.endswith(".py") and not any(
+                    if _f.endswith(".py") and not _is_case_data(_f) and not any(
                         seg in _f for seg in ("venv/", "__pycache__", "patch_")
                     ):
                         _mod_files.add(_f)

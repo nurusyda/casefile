@@ -16,13 +16,21 @@ RESULTS = REPO / "results"
 
 # ── Sanitization helpers ────────────────────────────────────────────────────────
 
+# The F-Response licence key (-k "<digits>") must never reach a fixture.
+_LICENCE_KEY_RE = re.compile(r'(-k \\?"*)\d{6,}')
+
+
+def redact_secrets(text):
+    return _LICENCE_KEY_RE.sub(r'\g<1>[REDACTED]', text)
+
+
 def sanitize_paths(obj):
     """Recursively replace absolute paths with {{CASE_DIR}} token."""
     if isinstance(obj, str):
         # Replace any /home/sansproject/cases/<CASE>/... pattern
         obj = re.sub(r'/home/sansproject/cases/SRL-\d[^/"]*', '{{CASE_DIR}}', obj)
         obj = re.sub(r'/home/sansproject/casefile/analysis/', '{{CASE_DIR}}/analysis/', obj)
-        return obj
+        return redact_secrets(obj)
     elif isinstance(obj, dict):
         return {k: sanitize_paths(v) for k, v in obj.items()}
     elif isinstance(obj, list):
@@ -117,7 +125,7 @@ def _trim_csv(real_csv_path, exact_values, output_path, max_rows=0, channel=None
                 if row_channel.lower() != channel.lower():
                     continue
 
-            cells_lower = {cell.strip().lower() for cell in row}
+            cells_lower = {redact_secrets(cell).strip().lower() for cell in row}
             matched = cells_lower & needles
             if matched:
                 # Honour max_rows per needle (0 = unlimited).
@@ -489,18 +497,34 @@ def build_srl2018_dc():
         "71c9135f-9529-4070-bb64-e854427fd286": (
             REPO.parent / "cases/SRL-2018-DC/analysis/evtx_ntds_s18/Security.csv"
         ),
+        # EID 4624/4688 logon + process creation (Security.evtx) — lateral
+        # movement source, targeted accounts, and the F-Response command line.
+        "6cad926d-0929-4bfd-9832-cb4efb8701dc": (
+            REPO.parent / "cases/SRL-2018-DC/analysis/evtx_security_s18/Security.csv"
+        ),
+        # EID 4769 Kerberos service tickets (Security.evtx) — Kerberoasting.
+        "5a3c5dea-c316-4097-ae1f-28cea845d4bc": (
+            REPO.parent / "cases/SRL-2018-DC/analysis/evtx_kerb_s18/Security.csv"
+        ),
     }
 
     # Output basename for each invocation_id
     csv_basename_map = {
         "7ace1275-7b42-41e5-a0b6-075f8dfb1033": "evtx_System.csv",
         "71c9135f-9529-4070-bb64-e854427fd286": "evtx_Security_dcsync.csv",
+        "6cad926d-0929-4bfd-9832-cb4efb8701dc": "evtx_Security_logon.csv",
+        "5a3c5dea-c316-4097-ae1f-28cea845d4bc": "evtx_Security_kerberos.csv",
     }
 
     # Per-invocation max_rows limits (keep CSVs minimal)
     dc_max_rows = {
         "7ace1275-7b42-41e5-a0b6-075f8dfb1033": 0,   # unlimited (only 2 rows anyway)
         "71c9135f-9529-4070-bb64-e854427fd286": 2,   # limit dcsync — 1 cell match suffices
+        # These two source CSVs are ~270K and ~199K rows and some needles match
+        # six figures of rows ("ServiceName: spservices" matches 190,895), so
+        # cap tightly — one matching row per needle is all Tier 2 needs.
+        "6cad926d-0929-4bfd-9832-cb4efb8701dc": 2,
+        "5a3c5dea-c316-4097-ae1f-28cea845d4bc": 2,
     }
 
     for inv_id, real_path in real_csv_map.items():

@@ -70,6 +70,17 @@ _TOOL_NAME_ALIASES: dict[str, str] = {
 }
 
 
+# Prefix Claude Code uses when naming MCP tools in evidence_quotes.
+# Stripped generically — the alias map above only ever listed three of the
+# server's registered tools in prefixed form, so any newer tool cited this way
+# reproduced the exact false-CONTRADICTED bug that commit 891956b patched.
+_MCP_TOOL_PREFIX = "mcp__casefile__"
+
+# Maximum CSV size the Tier 2 checker will open.  csv.reader streams, so this
+# bounds scan time rather than memory.
+_MAX_CSV_BYTES = 512 * 1024 * 1024  # 512 MB
+
+
 def _resolve_tool_name(name: str) -> str:
     """Resolve a logical tool name to its canonical audit log name.
 
@@ -77,12 +88,28 @@ def _resolve_tool_name(name: str) -> str:
     This allows evidence_quotes to use either form without triggering false
     CONTRADICTED verdicts.
 
+    Resolution order:
+      1. Exact hit in the alias map (parser name -> backend tool name).
+      2. Strip the ``mcp__casefile__`` prefix, then retry the alias map.
+         This generalises what used to be three hardcoded prefixed entries,
+         so every registered tool resolves — not only the three that had
+         been hit in testing.
+
     Examples:
         _resolve_tool_name("parse_prefetch")  -> "pyscca"
         _resolve_tool_name("pyscca")          -> "pyscca"   (passthrough)
+        _resolve_tool_name("mcp__casefile__parse_prefetch") -> "pyscca"
+        _resolve_tool_name("mcp__casefile__parse_usn_journal") -> "parse_usn_journal"
         _resolve_tool_name("unknown_tool")    -> "unknown_tool"  (passthrough)
     """
-    return _TOOL_NAME_ALIASES.get(name, name)
+    if not name:
+        return name
+    if name in _TOOL_NAME_ALIASES:
+        return _TOOL_NAME_ALIASES[name]
+    if name.startswith(_MCP_TOOL_PREFIX):
+        stripped = name[len(_MCP_TOOL_PREFIX):]
+        return _TOOL_NAME_ALIASES.get(stripped, stripped)
+    return name
 
 
 
@@ -378,7 +405,9 @@ def _verify_exact_value_in_csv(
 
     Returns (found: bool, note: str, any_read: bool).
     any_read is False when all files were skipped (too large, unreadable,
-    outside case root) — callers must not CONTRADICT when any_read is False.
+    outside case root).  Callers must not CONTRADICT when any_read is False —
+    there is no evidence against the claim — but must not certify it either;
+    the correct status in that case is UNGROUNDED.
     Empty csv_files list -> (False, 'no CSV files available', False).
     """
     if not csv_files:
@@ -404,7 +433,12 @@ def _verify_exact_value_in_csv(
             file_size = p.stat().st_size
         except OSError:
             continue  # unreadable stat — skip
-        _MAX_CSV_BYTES = 50 * 1024 * 1024  # 50 MB guard — avoid OOM on large dumps
+        # Size guard.  csv.reader below streams row-by-row, so this is a
+        # runtime bound, not a memory bound — the old 50 MB limit silently
+        # skipped artifacts this project routinely produces (a 119 MB MFT CSV
+        # and a 270K-line event-log CSV appear in the DC case alone), and a
+        # skipped file now costs the claim its grounding rather than passing
+        # it through.  Raised so real forensic CSVs are actually verified.
         if file_size > _MAX_CSV_BYTES:
             continue  # too large — skip
         # Exact field-level equality via csv.reader — prevents false grounding
@@ -530,8 +564,14 @@ def _apply_tier2_csv_check(
     """Run Tier 2 CSV check and return a ClaimVerification.
 
     Called from both the audit_field-satisfied branch and the attestation-only
-    branch of verify_finding_claims. Returns GROUNDED if exact_value found in
-    any csv_files entry, CONTRADICTED otherwise.
+    branch of verify_finding_claims.  Three outcomes:
+
+      GROUNDED     — exact_value found as a whole cell in a CSV that was read.
+      CONTRADICTED — at least one CSV was read and the value is not in any of
+                     them.  This is the hallucination signal.
+      UNGROUNDED   — no CSV could be read at all (any_read False), so the
+                     value is neither confirmed nor refuted.  Must not be
+                     certified: see the any_read branch below.
 
     base_note is prepended to the CSV result note so each branch can supply
     its own context (e.g. field-check result for the satisfied branch).
@@ -552,15 +592,23 @@ def _apply_tier2_csv_check(
         )
     if not any_read:
         # All CSV files were skipped (too large, outside case root, unreadable).
-        # Cannot verify — do not CONTRADICT; fall back to Tier 1 attestation.
+        # The claim asserted a specific exact_value and the verifier could not
+        # read the output that would confirm it.  This is UNGROUNDED, not
+        # GROUNDED: CONTRADICTED would be wrong (we have no evidence against
+        # the claim) but so is certifying it (we have no evidence for it).
+        # Returning GROUNDED here inflated the published grounding rate with
+        # claims that received no value verification at all.
         return ClaimVerification(
             claim_text=display,
-            status="GROUNDED",
+            status="UNGROUNDED",
             supporting_invocation_id=used_inv_id,
             note=(
                 (base_note + " — " if base_note else "")
-                + f"Tier 2 CSV check skipped (no file readable): {csv_note}. "
-                "Tier 1 attestation only."
+                + f"Tier 2 CSV check could not run: {csv_note}. "
+                "exact_value was supplied but no cited CSV could be read "
+                "(oversized, unreadable, malformed, or outside the case root), "
+                "so the value is unverified. Re-run the parser so it writes a "
+                "readable CSV, or drop exact_value and re-label the finding."
             ),
         )
     return ClaimVerification(
@@ -609,16 +657,21 @@ def verify_finding_claims(
 
     claim_results: list[ClaimVerification] = []
 
-    # --- INFERRED with no quotes: acceptable ---
-    if not quotes and confidence == "INFERRED":
+    # --- INFERRED / HYPOTHESIS with no quotes: acceptable ---
+    # Both labels assert less than proof, so an absent quote is consistent with
+    # the claim being made.  HYPOTHESIS is included because CLAUDE.md LAW 4
+    # defines three labels; without this branch a HYPOTHESIS finding with no
+    # quotes fell through to the main loop and produced a zero-claim result
+    # that silently reported passed=True and grounding_rate=1.0.
+    if not quotes and confidence in ("INFERRED", "HYPOTHESIS"):
         claim_results.append(ClaimVerification(
-            claim_text="(no evidence_quotes — INFERRED finding)",
+            claim_text=f"(no evidence_quotes — {confidence} finding)",
             status="INFERRED_LABELED",
             supporting_invocation_id=None,
             note=(
-                "Finding labeled INFERRED with no evidence_quotes. "
-                "Acceptable — inference is documented. Consider adding "
-                "audit_field checks for stronger grounding."
+                f"Finding labeled {confidence} with no evidence_quotes. "
+                "Acceptable — the finding does not assert proof. Consider "
+                "adding audit_field checks for stronger grounding."
             ),
         ))
         return VerificationResult(

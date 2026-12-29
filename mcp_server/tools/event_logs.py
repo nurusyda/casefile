@@ -119,7 +119,6 @@ _HIGH_CONFIDENCE_IDS = {
 
 # Suspicious process names in 4688 events
 _SUSPICIOUS_PROCESSES = [
-    "stun.exe",
     "psexec.exe",
     "psexesvc.exe",
     "mimikatz.exe",

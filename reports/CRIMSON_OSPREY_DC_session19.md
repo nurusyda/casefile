@@ -98,14 +98,14 @@ EID 4688: Three process creation events for `C:\Windows\subject_srv.exe` spawned
 - 2018-09-07T20:26:17Z — PID 0x9AC  
 - 2018-09-07T20:30:59Z — PID 0x163C
 
-Full command line: `C:\windows\subject_srv.exe -s "base-hunt.shieldbase.lan:5682" -l 3262 -v "F-Response Subject" -k "155522845"`  
+Full command line: `C:\windows\subject_srv.exe -s "base-hunt.shieldbase.lan:5682" -l 3262 -v "F-Response Subject" -k "[REDACTED]"`  
 Account: `shieldbase\BASE-DC$` (SYSTEM context).
 
 The path `C:\Windows\subject_srv.exe` is anomalous — legitimate Windows system executables reside in System32 or SysWOW64, not the root Windows directory. Binary is F-Response SUBJECT, a commercial forensic memory acquisition agent connecting to `base-hunt.shieldbase.lan:5682`.
 
 `correlate_evidence()` verdict: NOT_FOUND — DC has no Amcache, Prefetch, or memory image for cross-source correlation. EID 4688 provides direct process creation evidence.
 
-**Evidence:** `invocation_id: 6cad926d`, exact values: `"C:\Windows\subject_srv.exe C:\windows\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"155522845\""`, `"Parent process: C:\Windows\System32\services.exe"`
+**Evidence:** `invocation_id: 6cad926d`, exact values: `"C:\Windows\subject_srv.exe C:\windows\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"[REDACTED]\""`, `"Parent process: C:\Windows\System32\services.exe"`
 
 ---
 

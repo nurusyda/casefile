@@ -2,6 +2,7 @@
 mcp_server/tools/findings.py — Investigation state machine for CaseFile.
 """
 import hashlib
+import hmac
 import json
 import getpass
 import os
@@ -120,7 +121,16 @@ def record_finding(
     evidence_quotes: Optional[list] = None,
 ) -> dict:
     """Stage a forensic finding as DRAFT."""
-    if confidence not in ("CONFIRMED", "INFERRED"):
+    # CLAUDE.md LAW 4 defines three labels and the reports in reports/ use all
+    # three, so the state machine stores all three.  An unrecognised value is
+    # still downgraded to INFERRED (losing the finding would be worse), but the
+    # downgrade is now recorded instead of happening silently — quietly
+    # rewriting an examiner's epistemic claim is the class of thing this
+    # project exists to prevent.
+    _VALID_CONFIDENCE = ("CONFIRMED", "INFERRED", "HYPOTHESIS")
+    _confidence_coerced_from: str | None = None
+    if confidence not in _VALID_CONFIDENCE:
+        _confidence_coerced_from = str(confidence)
         confidence = "INFERRED"
 
     # ATT&CK technique validation — warn but do not block the finding
@@ -245,6 +255,7 @@ def record_finding(
         "approved_by": None,
         "evidence_quotes": _eq,
         "claim_confidence": _claim_confidence,
+        "confidence_coerced_from": _confidence_coerced_from,
     }
 
     findings.append(record)
@@ -285,16 +296,22 @@ def record_finding(
             "confidence": confidence,
             "evidence_quotes_count": len(_eq),
             "grounding_warning": _grounding_warning,
+            "confidence_coerced_from": _confidence_coerced_from,
         },
     )
 
     return {
         "finding_id": finding_id,
         "status": "DRAFT",
-        "message": f"Finding staged as DRAFT. Run `casefile approve {finding_id}` to approve.",
+        "message": f"Finding staged as DRAFT. Run `casefile-approve {finding_id}` to approve.",
         "record": record,
         "claim_confidence": _claim_confidence,
         "grounding_warning": _grounding_warning or None,
+        "confidence_warning": (
+            f"confidence={_confidence_coerced_from!r} is not one of "
+            f"{list(_VALID_CONFIDENCE)} — recorded as INFERRED."
+            if _confidence_coerced_from else None
+        ),
     }
 
 
@@ -342,7 +359,8 @@ def record_timeline_event(
     confidence: Optional[str] = "CONFIRMED",
 ) -> dict:
     """Stage a timeline event as DRAFT."""
-    if confidence not in ("CONFIRMED", "INFERRED"):
+    # Same three-label set as record_finding() — see the note there.
+    if confidence not in ("CONFIRMED", "INFERRED", "HYPOTHESIS"):
         confidence = "INFERRED"
 
     case_dir = _case_dir()
@@ -400,8 +418,14 @@ def record_timeline_event(
     }
 
 
-def approve_finding(finding_id: str) -> dict:
+def approve_finding(finding_id: str, approval_gate: str = "presence_only") -> dict:
     """Approve a DRAFT finding — HUMAN-ONLY gate.
+
+    approval_gate records how the human was authenticated:
+      "passphrase_verified" — entry matched CASEFILE_APPROVAL_HASH
+      "presence_only"       — a TTY was required but no secret was checked
+    It is stored on the record and in approvals.jsonl so a reader can tell
+    which guarantee a given approval actually carries.
 
     This function is intentionally excluded from the agent's callable tools
     via BLOCKED_COMMANDS. It must only be invoked by a human examiner.
@@ -466,6 +490,7 @@ def approve_finding(finding_id: str) -> dict:
     match["status"] = "APPROVED"
     match["approved_at"] = now
     match["approved_by"] = examiner
+    match["approval_gate"] = approval_gate
 
     content_hash = hashlib.sha256(
         json.dumps(match, sort_keys=True, default=str).encode("utf-8")
@@ -476,7 +501,13 @@ def approve_finding(finding_id: str) -> dict:
 
     approvals_file = case_dir / "approvals.jsonl"
     with approvals_file.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"ts": now, "finding_id": finding_id, "approved_by": examiner, "content_hash": content_hash}) + "\n")
+        fh.write(json.dumps({
+            "ts": now,
+            "finding_id": finding_id,
+            "approved_by": examiner,
+            "approval_gate": approval_gate,
+            "content_hash": content_hash,
+        }) + "\n")
 
     _audit(0)
 
@@ -485,6 +516,7 @@ def approve_finding(finding_id: str) -> dict:
         "status": "APPROVED",
         "approved_by": examiner,
         "approved_at": now,
+        "approval_gate": approval_gate,
         "content_hash": content_hash,
         "message": f"Finding {finding_id} approved by {examiner}.",
         "record": match,
@@ -513,14 +545,38 @@ def cli_approve(argv=None) -> None:
         sys.exit(1)
     finding_id = args[0]
     try:
-        getpass.getpass(f"Examiner password to approve {finding_id}: ")
+        _entered = getpass.getpass(f"Examiner passphrase to approve {finding_id}: ")
     except (EOFError, OSError):
         print("ERROR: No TTY available. Run from a real terminal.", file=sys.stderr)
         sys.exit(1)
-    result = approve_finding(finding_id)
+
+    # The passphrase used to be prompted for and then discarded, which made the
+    # prompt theatre: the real control was the isatty() check above (an MCP tool
+    # call has no terminal, so the agent cannot reach this path either way).
+    # Now the entry is actually checked when a hash is configured, and when it
+    # is not the operator is told plainly what the gate does and does not prove.
+    expected_hash = os.environ.get("CASEFILE_APPROVAL_HASH", "").strip().lower()
+    if expected_hash:
+        entered_hash = hashlib.sha256(_entered.encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(entered_hash, expected_hash):
+            print("ERROR: passphrase does not match CASEFILE_APPROVAL_HASH.", file=sys.stderr)
+            sys.exit(1)
+        gate = "passphrase_verified"
+    else:
+        gate = "presence_only"
+        print(
+            "WARNING: CASEFILE_APPROVAL_HASH is not set — this gate proves a human "
+            "was at a terminal, not which human. approved_by is taken from "
+            "CASEFILE_EXAMINER and is self-asserted. Set CASEFILE_APPROVAL_HASH to "
+            "the sha256 of an approval passphrase to bind approvals to a secret.",
+            file=sys.stderr,
+        )
+
+    result = approve_finding(finding_id, approval_gate=gate)
     if "error" in result:
         print(f"FAILED: {result['error']}", file=sys.stderr)
         sys.exit(1)
     print(f"APPROVED  {result['finding_id']}")
     print(f"hash      {result['content_hash'][:16]}...{result['content_hash'][-8:]}")
     print(f"by        {result['approved_by']}  at  {result['approved_at']}")
+    print(f"gate      {result.get('approval_gate', 'presence_only')}")

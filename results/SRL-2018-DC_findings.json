@@ -96,7 +96,7 @@
     "id": "F-sansproject-004",
     "status": "DRAFT",
     "title": "subject_srv.exe Executing from Anomalous Path C:\\\\Windows (Not System32)",
-    "observation": "EID 4688: Three process creation events for C:\\Windows\\subject_srv.exe recorded on base-dc.shieldbase.lan, spawned by C:\\Windows\\System32\\services.exe. Timestamps: 2018-09-06T22:11:15Z (PID 0x1408), 2018-09-07T20:26:17Z (PID 0x9AC), 2018-09-07T20:30:59Z (PID 0x163C). Command line: 'C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"155522845\"'. Account: shieldbase\\BASE-DC$ (computer account, SYSTEM context). Parent PID consistent across sessions (0x284/0x288). correlate_evidence() returned NOT_FOUND (no Amcache/Prefetch/MFT parseable for this DC).",
+    "observation": "EID 4688: Three process creation events for C:\\Windows\\subject_srv.exe recorded on base-dc.shieldbase.lan, spawned by C:\\Windows\\System32\\services.exe. Timestamps: 2018-09-06T22:11:15Z (PID 0x1408), 2018-09-07T20:26:17Z (PID 0x9AC), 2018-09-07T20:30:59Z (PID 0x163C). Command line: 'C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"[REDACTED]\"'. Account: shieldbase\\BASE-DC$ (computer account, SYSTEM context). Parent PID consistent across sessions (0x284/0x288). correlate_evidence() returned NOT_FOUND (no Amcache/Prefetch/MFT parseable for this DC).",
     "interpretation": "subject_srv.exe at C:\\Windows (not C:\\Windows\\System32) is an anomalous executable path \u2014 legitimate system executables reside in System32 or SysWOW64. The binary is F-Response SUBJECT, a commercial forensic memory acquisition agent that connects back to a collection host (base-hunt.shieldbase.lan:5682). It was installed as a service (EID 7045: \"F-Response Subject\", auto start, LocalSystem) enabling DFIR remote memory acquisition of the DC. The anomalous path and auto-start service configuration require further investigation to determine if this is examiner-installed or attacker-placed.",
     "confidence": "INFERRED",
     "artifact_source": "Security.evtx \u2014 /home/sansproject/cases/SRL-2018-DC/evidence/evtx/Security.evtx",
@@ -112,7 +112,7 @@
         "tool": "EvtxECmd",
         "claim": "subject_srv.exe executing at C:\\Windows (anomalous, not System32) via services.exe at 2018-09-06T22:11:15Z",
         "invocation_id": "6cad926d-0929-4bfd-9832-cb4efb8701dc",
-        "exact_value": "C:\\Windows\\subject_srv.exe C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"155522845\""
+        "exact_value": "C:\\Windows\\subject_srv.exe C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"[REDACTED]\""
       },
       {
         "tool": "EvtxECmd",

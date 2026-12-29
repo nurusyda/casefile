@@ -3,7 +3,7 @@
     "id": "F-sansforensics-001",
     "status": "DRAFT",
     "title": "subject_srv.exe (F-Response Subject agent) running at memory acquisition",
-    "observation": "Volatility3 windows.pslist (invocation mem-dc4e0201) shows PID 1096, PPID 740 (services.exe), ImageFileName 'subject_srv.ex' (14-char kernel truncation), Wow64=True, CreateTime 2018-09-06 18:28:30 UTC, no ExitTime. Volatility3 windows.cmdline (invocation mem-e8975db8) shows the full command line: C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"155522845\". Path C:\\windows\\ (not C:\\Windows\\System32) is anomalous for a legitimate Windows binary.",
+    "observation": "Volatility3 windows.pslist (invocation mem-dc4e0201) shows PID 1096, PPID 740 (services.exe), ImageFileName 'subject_srv.ex' (14-char kernel truncation), Wow64=True, CreateTime 2018-09-06 18:28:30 UTC, no ExitTime. Volatility3 windows.cmdline (invocation mem-e8975db8) shows the full command line: C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"[REDACTED]\". Path C:\\windows\\ (not C:\\Windows\\System32) is anomalous for a legitimate Windows binary.",
     "interpretation": "Direct memory artifacts (pslist + cmdline) confirm subject_srv.exe was actively running at the moment of memory capture, listening on TCP 3262 and configured to call back to base-hunt.shieldbase.lan:5682 with an F-Response Subject identity/key. correlate_evidence('subject_srv.exe', '/root/cases/SRL-2018-RD01/analysis') was called (invocation correlation_3ec5367ec9c1) but returned verdict=ERROR because the prefetch source failed (pyscca/libscca not installed) \u2014 not because the process is absent. Per CLAUDE.md confidence-mapping rules, CONFIRMED may only be asserted when correlate_evidence returns CONFIRMED_RUNNING/CONFIRMED_HISTORICAL/MEMORY_ONLY; ERROR is not in that table, so this is labeled INFERRED with the gap documented (same pyscca blocker previously seen on SRL-2018-WKSTN and SRL-2018-DC).",
     "confidence": "INFERRED",
     "artifact_source": "/root/cases/SRL-2018-RD01/base-rd01-memory.img",
@@ -25,7 +25,7 @@
         "tool": "Volatility3",
         "claim": "subject_srv.exe command line shows F-Response Subject agent calling back to base-hunt.shieldbase.lan:5682, listening on 3262",
         "invocation_id": "mem-e8975db8",
-        "exact_value": "C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"155522845\""
+        "exact_value": "C:\\windows\\subject_srv.exe -s \"base-hunt.shieldbase.lan:5682\" -l 3262 -v \"F-Response Subject\" -k \"[REDACTED]\""
       },
       {
         "tool": "correlate_evidence",

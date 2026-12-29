@@ -1635,18 +1635,6 @@
     ]
   },
   {
-    "id": "SRL2018-CONTEXT",
-    "source": "casefile_reference",
-    "title": "SRL-2018 Case Context (CRIMSON OSPREY)",
-    "content": "SANS FOR508 SRL-2018 case context for CaseFile investigation. Threat actor: External attacker with internal foothold. Initial access: Unknown (not in RD01 evidence). Key findings on BASE-RD-01: msadvapi2_64.exe and msadvapi2_32.exe fake Microsoft services (persistence), CSRSS.EXE masquerading in C:\\Windows\\Temp\\Perfmon (T1036.005), procdump.exe in Dashlane directory (T1003.001 credential dumping, linked to tdungan account), C2 beaconing 172.16.6.12:445 NTLM every 12 minutes (14 connections in memory), timestomping on subject_srv.exe (SI created 2018-01-15, FN created 2018-03-22), sdelete64 and wevtutil anti-forensics. Hex-named Cobalt Strike payload in Amcache. Cross-host IOCs propagated to DC: 19 IOCs including 2 IPs, 14 executables, 2 hashes.",
-    "tags": [
-      "casefile_reference",
-      "srl2018",
-      "crimson_osprey",
-      "investigation_context"
-    ]
-  },
-  {
     "id": "GUIDE-CHAINOFCUSTODY",
     "source": "methodology",
     "title": "Chain of Custody Documentation",

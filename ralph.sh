@@ -202,13 +202,23 @@ PROMPT_EOF
         PROMISE=$(echo "${CLAUDE_OUTPUT}" | sed -n '/<promise>/,/<\/promise>/p')
         log "Promise block: ${PROMISE}"
 
-        # Score against prd.json checkpoints
-        log "=== FINAL SCORE ==="
-        python3 - <<PYEOF
+        # Summarise against prd.json checkpoints.
+        # NOTE: the counts below are SELF-REPORTED by the model (scraped from its
+        # own <promise> block) and the checkpoint list is a checklist, not a
+        # score — nothing here evaluates pass/fail. The authoritative numbers
+        # come from scripts/grounding_verify.py in PHASE 2 below, which computes
+        # them from findings.json and the audit log.
+        log "=== MODEL SELF-REPORT (not verified — see PHASE 2 for measured results) ==="
+        # Quoted heredoc + env vars: CLAUDE_OUTPUT is untrusted model text and
+        # must never be interpolated into Python source. It previously landed
+        # inside a triple-quoted literal, where a quote sequence in model output
+        # would terminate the string and execute whatever followed.
+        CLAUDE_OUTPUT="${CLAUDE_OUTPUT}" PRD_FILE="${PRD_FILE}" ITERATION="${iteration}" \
+        python3 - <<'PYEOF'
 import json, os, re
 
-prd = json.load(open('${PRD_FILE}'))
-output = """${CLAUDE_OUTPUT}"""
+prd = json.load(open(os.environ['PRD_FILE']))
+output = os.environ.get('CLAUDE_OUTPUT', '')
 
 UNIVERSAL_CHECKPOINTS = [
     {"id": "CP1", "tactic": "TA0001",
@@ -234,17 +244,19 @@ inferred  = re.search(r'inferred_findings:\s*\[?(\d+)\]?',  output)
 hypo      = re.search(r'hypothesis:\s*\[?(\d+)\]?',         output)
 self_corr = re.search(r'self_corrections:\s*\[?(\d+)\]?',   output)
 
+print("  (self-reported by the model — not independently verified)")
 print(f"  CONFIRMED findings : {confirmed.group(1) if confirmed else '?'}")
 print(f"  INFERRED findings  : {inferred.group(1)  if inferred  else '?'}")
 print(f"  HYPOTHESES         : {hypo.group(1)      if hypo      else '?'}")
 print(f"  Self-corrections   : {self_corr.group(1) if self_corr else '?'}")
-print(f"  Iterations used    : ${iteration}")
+print(f"  Iterations used    : {os.environ.get('ITERATION', '?')}")
 print()
-print("Checkpoint scoring:")
+print("Checkpoint CHECKLIST (questions only — this loop does not score them;")
+print("assess each against findings.json before quoting any pass rate):")
 checkpoints = prd.get('scoring', {}).get('checkpoints', UNIVERSAL_CHECKPOINTS)
 for cp in checkpoints:
     tactic = f" [{cp.get('tactic', '')}]" if cp.get('tactic') else ""
-    print(f"  {cp['id']}{tactic}: {cp['question']}")
+    print(f"  [ ] {cp['id']}{tactic}: {cp['question']}")
 PYEOF
 
         log "=== RALPH LOOP COMPLETE after ${iteration} iterations ==="
@@ -304,8 +316,13 @@ PYEOF
                 log "ERROR: grounding_recheck.py import failure (exit 1). Halting."
                 exit 1
             elif [ "${GROUNDING_EXIT}" -eq 2 ]; then
-                log "WARNING: CONTRADICTED claims remain after 3 correction iterations."
-                log "Human review required. Proceeding with current findings."
+                log "FAILURE: unresolved claims remain after 3 correction iterations."
+                log "Human review required. Findings are NOT certified."
+                log "=== GROUNDING VERIFICATION INCOMPLETE ==="
+                # Exit non-zero: a run that could not ground its own claims has
+                # not succeeded, and a caller reading only the exit code must
+                # not be told otherwise. Findings are left on disk for review.
+                exit 3
             else
                 log "Grounding correction successful after ${CORRECTION_ITER} iteration(s). ✓"
             fi
@@ -332,9 +349,17 @@ with open(os.environ["RALPH_JSONL"], "a", encoding="utf-8") as f:
     f.write(json.dumps(record) + "\n")
 PYEOF2
 
-    # RAM check between iterations
+    # RAM check between iterations (CLAUDE.md LAW 3 heartbeat).
+    # Reported in MB as well as human form so the threshold is actually
+    # testable — previously this only logged a string and never acted on it.
     FREE_RAM=$(free -h | awk '/^Mem:/ {print $4}')
-    log "Available RAM: ${FREE_RAM}"
+    FREE_RAM_MB=$(free -m | awk '/^Mem:/ {print $7 == "" ? $4 : $7}')
+    log "Available RAM: ${FREE_RAM} (${FREE_RAM_MB} MB available)"
+    if [ "${FREE_RAM_MB:-9999}" -lt 1024 ]; then
+        log "WARNING: under 1 GB RAM available. Volatility and EZ Tools must not run"
+        log "         concurrently; narrow scope with filename_filter if the next"
+        log "         iteration parses \$MFT or a memory image."
+    fi
 
     # Brief pause between iterations (avoid hammering the API)
     sleep 5
