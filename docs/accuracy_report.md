@@ -1,4 +1,9 @@
 # CaseFile — Accuracy Report
+
+> **Updated December 2026.** The claim counts and grounding figures below have been
+> replaced. See [README, Corrections, December 2026](../README.md#corrections-december-2026)
+> for the current numbers. The statements about `SRL-2018-DC_session19.json` and the live
+> DC self-correction have been corrected here; the rest is as originally written.
 **Case:** SRL-2018 (CRIMSON OSPREY)
 **Evidence:** `base-rd-01-cdrive.E01` (SHA256: `12a622aa073dbbda3a4983014328a6085c8247ce93fe47fd6ba7483ed9d19aab`)
 **Date:** 2026-04-29
@@ -136,10 +141,9 @@ Two correction events, deliberately distinguished:
   demonstrates the refusal-to-certify guarantee — not autonomous correction.
 - **Agent self-correction, no human (commit `2d7156e`, live DC re-run 2026-06-12).**
   The agent attested `total_records` while the audit log recorded
-  `parsed_record_count`. The grounding verifier flagged it; the correction loop
-  re-prompted; the agent corrected its own attestations and the case closed clean in
-  **one iteration with no human edit**. This is the Project Requirement #1 evidence:
-  self-correction without human intervention, traceable in the committed logs.
+  `parsed_record_count`. The grounding verifier flagged it and the loop re-prompted with
+  no human edit. The recheck passed, but it only fails on CONTRADICTED claims, so it does
+  not show that the ungrounded claims were resolved.
 
 ---
 
@@ -320,7 +324,7 @@ ones. Two examples, both committed to git history. Honesty valued over perfectio
 
 ### Known schema mismatch: Volatility3 audit field — surfaced and self-corrected (2026-06-12)
 
-The live SRL-2018-DC re-run on 2026-06-12 (commit `2d7156e`) initially produced 5 UNGROUNDED claims because the agent referenced `total_records` in its Volatility3 attestations, while the audit log records the field as `parsed_record_count`. The grounding verifier correctly refused to mark these as grounded — it does not guess — and the correction loop resolved them in 1 iteration (`hallucination_rate=0.0, contradicted=0` on recheck). The pre-correction trace is preserved in `results/SRL-2018-DC_audit_sample.jsonl` (the field mismatch is visible in the audit entries themselves), and the post-correction state is committed at `results/SRL-2018-DC_session19.json` (12/12 grounded, 0.0% hallucination). A real schema gap surfaced in production was flagged transparently and self-corrected.
+The live SRL-2018-DC re-run on 2026-06-12 (commit `2d7156e`) initially produced 5 UNGROUNDED claims because the agent referenced `total_records` in its Volatility3 attestations, while the audit log records the field as `parsed_record_count`. The grounding verifier correctly refused to mark these as grounded. The report from before the correction is saved as `results/live_sift_ova_run_2026-06-13/SRL-2018-DC_accuracy.json`. The correction loop then re-prompted and its recheck passed, but that recheck only fails on CONTRADICTED claims, so it does not show that the 5 claims were resolved, and no corrected report from this run is saved. `results/SRL-2018-DC_session19.json` is an earlier run (2026-06-06), not the result of this one.
 
 ### SRL-2018-RD01 live run (2026-06-12)
 
@@ -373,9 +377,8 @@ for independent verification of the path difference.
   `Volatility3-windows.pslist` and `Volatility3-windows.netscan` to the canonical
   `Volatility3` name. Commit `92a447f`.
 
-Both failures and their corrections are recorded in the audit logs of the affected
-runs (`results/SRL-2018-DC_session19.json`,
-`results/SRL-2018_workstation_session20.json`). The architecture worked exactly as
+`results/SRL-2018-DC_session19.json` (2026-06-06) predates these fixes (2026-06-10) and
+does not record them. The architecture worked exactly as
 designed: it refused to silently accept findings it could not verify, forced human
 investigation, and the fix went into code rather than into a special case for the
 demo.

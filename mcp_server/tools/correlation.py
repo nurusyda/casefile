@@ -25,7 +25,7 @@ from typing import Any
 
 from pathlib import Path
 
-from mcp_server.tools._shared import audit_log, PathConfinementError, MemoryImageNotFoundError, _enforce_case_root, _discover_memory_image
+from mcp_server.tools._shared import audit_log, PathConfinementError, MemoryImageNotFoundError, _enforce_case_root, _discover_memory_image, write_result_csv
 from mcp_server.tools.amcache import parse_amcache
 from mcp_server.tools.prefetch import parse_prefetch
 from mcp_server.tools.memory import parse_memory
@@ -599,6 +599,7 @@ def correlate_evidence(
     _sources_present: list[str] = []
     _resolved_case_dir: str = ""
     _returncode: int = 1
+    _csv_row: dict[str, Any] = {}
     try:
         # --- Input validation -----------------------------------------------
         if not process_name or not isinstance(process_name, str):
@@ -666,6 +667,13 @@ def correlate_evidence(
         _sources_present = [
             sr.source for sr in (amcache, prefetch, memory, mft) if sr.present
         ]
+        # Only what the sources found goes into the CSV.  The queried name is
+        # left out: echoing it would ground a claim quoting a process that was
+        # never found.
+        _csv_row = {"verdict": verdict}
+        for sr in (amcache, prefetch, memory, mft):
+            if sr.present:
+                _csv_row.update({f"{sr.source}_{k}": v for k, v in sr.details.items()})
         _returncode = 0
         return result
     finally:
@@ -682,6 +690,9 @@ def correlate_evidence(
         }
         if _verdict is not None:
             _extra["verdict"] = _verdict
+        if _csv_row:
+            _extra["csv_files"] = write_result_csv(
+                "correlation_csv", f"{invocation_id}.csv", [_csv_row])
         audit_log(
             tool="correlate_evidence",
             invocation_id=invocation_id,

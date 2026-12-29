@@ -3,7 +3,7 @@
 [![CI](https://github.com/nurusyda/casefile/actions/workflows/ci.yml/badge.svg)](https://github.com/nurusyda/casefile/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nurusyda/casefile/blob/main/LICENSE)
 
-**Autonomous forensic investigation for Claude Code on SIFT Workstation — 0 contradicted claims across 107 claims from 9 saved runs on 4 computers. 35 of them are grounded and 42 are attested only (quoted value not checked); 41 claims reproduce from a fresh clone with `bash verify.sh`.** *(See [Corrections, December 2026](#corrections-december-2026) for how these figures changed.)*
+**Autonomous forensic investigation for Claude Code on SIFT Workstation — 0 contradicted claims across 107 claims from 9 saved runs on 4 computers. 30 of them are grounded and 47 are attested only (claim not checked); 41 claims reproduce from a fresh clone with `bash verify.sh`.** *(See [Corrections, December 2026](#corrections-december-2026) for how these figures changed.)*
 
 CaseFile gives Claude Code structured access to Windows forensic artifact parsers, a
 deterministic cross-source correlation engine, and a two-tier grounding verifier
@@ -119,7 +119,20 @@ retroactively rewrite the record.
   marked a claim GROUNDED when it quoted a value from a tool that writes no CSV to
   compare it with: memory output and `correlate_evidence` results. Those claims are now reported separately as
   **ATTESTED_ONLY**: the tool call is in the audit log, the value is unverified. That
-  leaves **35 grounded** and **42 attested only**.
+  left **35 grounded** and **42 attested only** (now 30 and 47, see below).
+
+- **CONFIRMED — a claim that quoted nothing scored better than one that quoted
+  something unchecked.** A claim with no quoted value now counts as grounded only when
+  an audit field check records the very result the claim states. That moves 5 more
+  claims to attested only: **30 grounded, 47 attested only**.
+
+- **CONFIRMED — the live DC self-correction was never verified.** "Development Honesty"
+  above says the agent corrected its attestations on the 2026-06-12 run, traceable in
+  `results/SRL-2018-DC_audit_sample.jsonl`. That file does not contain the mismatched
+  field. The correction loop's recheck passed, but it only fails on CONTRADICTED claims,
+  so it does not show that the 5 ungrounded claims were resolved, and no corrected
+  report from that run is saved. `results/SRL-2018-DC_session19.json` is an earlier run
+  (2026-06-06) and records neither that correction nor the later alias-name fix.
 
 - **HYPOTHESIS — the case clues may be dated 2023, not 2018.** Every in-repo timestamp
   (file-system metadata inside the disk/memory images, e.g. `2018-05-07T19:29:07Z` for
@@ -170,7 +183,7 @@ retroactively rewrite the record.
   DC case and 19 in total; they are now **11** and **27**. The verifier used to pass a
   claim when it could not read the CSV, and two DC CSVs had never been committed.
   `results/SRL-2018-DC_session19.json` still records 3, as it did at the time. Tests:
-  672, now **689**. Knowledge records: 260, now **259** (one case-specific record removed).
+  672, now **709**. Knowledge records: 260, now **259** (one case-specific record removed).
 
 ---
 
@@ -184,29 +197,31 @@ Evidence types covered. Three disk + memory pairs (workstation BASE-RD-01, domai
 |---|---|---|---|---|---|---|---|
 | SRL-2018 | Workstation (disk+mem) | 10 | 7 (70.0%) | 3 | 7 | 0.0% | ✅ fixture |
 | SRL-2018-DC | Domain Controller | 12 | 11 (91.7%) | 1 | 11 | 0.0% | ✅ fixture |
-| SRL-2018-FILE | File Server | 9 | 7 (77.8%) | 0 | 6 | 0.0% | ✅ fixture |
+| SRL-2018-FILE | File Server | 9 | 6 (66.7%) | 1 | 6 | 0.0% | ✅ fixture |
 | SRL-2018-WKSTN | base-wkstn-01 (memory only) | 10 | 3 (30.0%) | 3 | 3 | 0.0% | ✅ fixture |
 | SRL-2018-RD01 | base-rd-01 (live, 2026-06-12) | 14 | 0 (0.0%) | 14 | 0 | 0.0% | live re-run |
 | SRL-2018-DC (live) ¹ | Domain Controller (06-12) | 11 | 3 (27.3%) | 0 | 0 | 0.0% | live re-run |
-| SRL-2018-FILE (live) ¹ | File Server (mem-only, 06-13) | 15 | 3 (20.0%) | 0 | 0 | 0.0% | live re-run |
-| SRL-2018-WKSTN (live) ¹ | Workstation (mem-only, 06-13) | 12 | 1 (8.3%) | 7 | 0 | 0.0% | live re-run |
+| SRL-2018-FILE (live) ¹ | File Server (mem-only, 06-13) | 15 | 0 (0.0%) | 3 | 0 | 0.0% | live re-run |
+| SRL-2018-WKSTN (live) ¹ | Workstation (mem-only, 06-13) | 12 | 0 (0.0%) | 8 | 0 | 0.0% | live re-run |
 | SRL-2018 (live) | Workstation (disk+mem, 06-13) | 14 | 0 (0.0%) | 14 | 0 | 0.0% | live re-run |
-| **Aggregate** | **4 computers, 9 saved runs** | **107** | **35 (32.7%)** | **42** | **27** | **0.0%** | **41 reproducible** |
+| **Aggregate** | **4 computers, 9 saved runs** | **107** | **30 (28.0%)** | **47** | **27** | **0.0%** | **41 reproducible** |
 
 ¹ These files show the first pass, before correction. The DC file was saved before its 5
 ungrounded claims were corrected: they quote `total_records`, a field the audit log calls
 `parsed_record_count`. The commit that added the FILE and WKSTN files (`07022bc`) reports
-that their ungrounded claims were corrected afterwards. No corrected report from these
+that their ungrounded claims were corrected afterwards, using the same recheck, which only
+fails on CONTRADICTED claims. No corrected report from these
 three live runs is saved in the repository.
 
 The fixture rows are what `verify.sh` produces today. The live rows are recounted from
 their saved findings under the ATTESTED_ONLY rule; the saved files are unchanged and still
-show 77 claims as grounded in total.
+show 77 claims as grounded in total. The live audit logs are not in the repository, so the
+three DC live claims that stay grounded are judged from the saved claim text.
 
-Reproducible core: the four `✅ fixture` rows (41 claims: 28 grounded, 7 attested only, 6 ungrounded) reproduce from a fresh clone via `bash verify.sh`, no raw evidence required. The five live re-runs add breadth (live SIFT OVA, real token capture) and are saved in `results/`. Hallucination rate = CONTRADICTED / total = 0.0% on every dataset. An attested-only value was never compared, so it could not have been contradicted.
+Reproducible core: the four `✅ fixture` rows (41 claims: 27 grounded, 8 attested only, 6 ungrounded) reproduce from a fresh clone via `bash verify.sh`, no raw evidence required. The five live re-runs add breadth (live SIFT OVA, real token capture) and are saved in `results/`. Hallucination rate = CONTRADICTED / total = 0.0% on every dataset. An attested-only value was never compared, so it could not have been contradicted.
 
-- **Grounded claim**: invocation ID found in audit log, and any quoted value found in parser CSV output (a claim that quotes no value rests on the tool call alone)
-- **Attested only**: invocation ID found, a value is quoted, but there is no CSV to compare it with. It does not trigger the correction loop
+- **Grounded claim**: invocation ID found in audit log, and the quoted value found in the tool's CSV output, or, with no quoted value, an audit field check that records the very result the claim states
+- **Attested only**: the tool call is in the audit log, but nothing checked what the claim says. It does not trigger the correction loop
 - **Tier 2 verified**: claim passed CSV cell-value verification (only applicable to tools that produce CSV output — Amcache, Registry, Event Logs, MFT, Hayabusa)
 - **Hallucination rate**: `CONTRADICTED / total_claims`. A CONTRADICTED claim means the cited value was not found in tool output — the AI fabricated it.
 - **Ungrounded claims** (SRL-2018-FILE: 2, SRL-2018-WKSTN: 4, live DC: 5, live FILE: 12, live WKSTN: 2): audit field missing from audit entry — traceability gap, not fabrication
@@ -265,7 +280,8 @@ reproduces its committed `total_claims`, `grounded`, `contradicted`, `hallucinat
 
 - **All four cases** reproduce their committed counts. Minimal parser CSVs are committed
   alongside each sanitized audit log, so values quoted from CSV-writing tools are checked
-  cell by cell. Memory and correlation values have no CSV and count as attested only.
+  cell by cell. The committed audit logs predate memory and correlation CSVs, so those values count as
+  attested only.
 
   Or walk a single finding by hand: [docs/manual_verification.md](docs/manual_verification.md). It's the artifact equivalent of showing your work on a math test — the answer was already correct, but seeing one example computed by hand makes the whole sheet land harder.
 
@@ -280,7 +296,7 @@ directory. The agent cannot bypass the grounding verifier because the verifier
 runs as a separate, deterministic post-investigation step that exits non-zero on
 any contradicted claim.
 
-CaseFile's measured hallucination rate: **0.0%** — 0 contradicted across the 41-claim reproducible core and across all 107 claims on four computers (nine saved runs). 42 of those 107 are attested only, so their values were not checked.
+CaseFile's measured hallucination rate: **0.0%** — 0 contradicted across the 41-claim reproducible core and across all 107 claims on four computers (nine saved runs). 47 of those 107 are attested only, so their content was not checked.
 
 > **Note on SRL-2018-FILE grounding (77.8%):** Two claims are marked UNGROUNDED because
 > the audit entry lacked a `csv_files` field — the Amcache and MFT parsers produced 0
@@ -321,7 +337,7 @@ opens the actual CSV output files produced by the parser and verifies that the
 data (Tier 2). This catches the "correct tool, wrong value" failure mode — e.g.,
 citing a SHA1 hash that does not exist in the Amcache CSV. Tier 2 fires for all
 tools that produce CSV output (Amcache, Registry, Event Logs, MFT, Hayabusa);
-Memory output has no CSV, so a quoted memory value is reported as ATTESTED_ONLY. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+`parse_memory` and `correlate_evidence` save their results as CSV too; the dedicated `parse_volatility_*` tools do not. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 for the full design.
 
 **Token usage.** Per-iteration token counts and `total_cost_usd` from Claude Code are
@@ -501,8 +517,10 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
   Windows XP Event Log files (.evt) cannot be parsed.
 - **No OpenSearch indexing** — findings live in `findings.json` with no full-text
   search or dashboard integration. Cross-case correlation requires manual grep or jq.
-- **Tier 2 coverage gap** — Memory (Volatility 3) does not produce CSV output the
-  verifier can read, so quoted memory values are reported as ATTESTED_ONLY.
+- **Tier 2 coverage gap** — the dedicated `parse_volatility_*` tools write no CSV, and
+  runs saved before memory and correlation CSVs existed have none for those tools.
+- **A value match is not a meaning match** — Tier 2 confirms that a quoted value appears
+  somewhere in the tool's CSV, not that it belongs to the row or column the claim is about.
 - **Single examiner only** — no multi-examiner export/merge workflow.
 - **No case management UI** — all interaction is CLI + Claude Code terminal.
 - **Live Amcache/MFT parsers may produce 0 entries** on some hive versions —
@@ -517,7 +535,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 - [ ] OpenSearch indexing for cross-case finding search and dashboards
 - [ ] XP .evt support via a separate parser path
-- [ ] Tier 2 CSV coverage for Memory (bridge the format gap)
+- [ ] Tier 2 CSV coverage for the dedicated Volatility tools (bridge the format gap)
 - [ ] Multi-examiner merge workflow
 - [ ] Browser-based review portal
 - [ ] Plaso/log2timeline integration for supertimeline generation
@@ -559,7 +577,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 689 passed
+# 709 passed
 ```
 
 ---
@@ -605,7 +623,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       689 tests
+├── tests/                       709 tests
 └── LICENSE                      MIT
 ```
 
