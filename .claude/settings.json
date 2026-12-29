@@ -25,6 +25,8 @@
       "mcp__casefile__parse_lnk",
       "mcp__casefile__parse_jumplists",
       "mcp__casefile__parse_volatility_pslist",
+      "mcp__casefile__parse_usn_journal",
+      "mcp__casefile__check_timeline_contradictions",
       "mcp__casefile__parse_volatility_netscan"
     ],
     "deny": [

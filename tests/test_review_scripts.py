@@ -14,6 +14,12 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
+# A push must not run the review scripts, so these only run locally.
+pytestmark = pytest.mark.skipif(
+    os.environ.get("GITHUB_ACTIONS") == "true",
+    reason="review scripts are not executed on GitHub",
+)
+
 SENT = [
     "mcp_server/tools/a.py",
     "scripts/b.sh",
