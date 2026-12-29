@@ -142,7 +142,7 @@ for finding in findings:
                 "quoted value not checked",
                 flush=True,
             )
-        elif result.passed:
+        elif result.passed and not getattr(result, "confirmed_without_grounded", False):
             print(f"[grounding] GROUNDED ✓ — {fid}", flush=True)
 
     except Exception as exc:
@@ -177,6 +177,13 @@ if results:
         f"hallucination_rate={report.get('hallucination_rate', '?')}",
         flush=True,
     )
+    if report.get("confirmed_without_grounded"):
+        print(
+            f"[grounding] WARNING: {report['confirmed_without_grounded']} finding(s) labelled "
+            "CONFIRMED have no grounded claim: "
+            + ", ".join(report["confirmed_without_grounded_ids"]),
+            flush=True,
+        )
 
 # Exit non-zero if CONTRADICTED or UNGROUNDED claims — forces correction loop
 if total_contradicted > 0 or total_ungrounded > 0:

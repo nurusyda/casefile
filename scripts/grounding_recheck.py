@@ -127,4 +127,12 @@ print(
     flush=True,
 )
 
+if report.get("confirmed_without_grounded"):
+    print(
+        f"[grounding-recheck] WARNING: {report['confirmed_without_grounded']} finding(s) labelled "
+        "CONFIRMED have no grounded claim: "
+        + ", ".join(report["confirmed_without_grounded_ids"]),
+        flush=True,
+    )
+
 sys.exit(2 if total_contradicted > 0 or total_ungrounded > 0 else 0)

@@ -189,6 +189,12 @@ class VerificationResult:
     UNGROUNDED claims do not set passed=False but appear in the report.
     """
     attested_only: int = 0
+    confidence: str = ""
+
+    @property
+    def confirmed_without_grounded(self) -> bool:
+        """Labelled CONFIRMED, yet not one of its claims was checked and held."""
+        return self.confidence == "CONFIRMED" and self.grounded == 0
 
     @property
     def hallucination_rate(self) -> float:
@@ -214,6 +220,8 @@ class VerificationResult:
             "contradicted": self.contradicted,
             "inferred_labeled": self.inferred_labeled,
             "attested_only": self.attested_only,
+            "confidence": self.confidence,
+            "confirmed_without_grounded": self.confirmed_without_grounded,
             "grounding_rate": round(self.grounding_rate, 4),
             "hallucination_rate": round(self.hallucination_rate, 4),
             "passed": self.passed,
@@ -437,6 +445,24 @@ def _audit_field_proves(entry: dict, audit_field: str, audit_expected: str, clai
     return True
 
 
+# A cell that holds nothing but dates or times, with an optional field label and
+# zone: "2020-01-02 03:04:05.0000000", "Created: 1/2/2020 3:04:05 PM".
+_TIME = (
+    r"(?:(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}/\d{1,2}/\d{2,4})"
+    r"(?:(?:T|\s+)\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?)?"
+    r"|\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?)"
+    r"(?:\s*(?:Z|UTC|GMT|[AP]M|[+-]\d\d:?\d\d))*"
+)
+_ONLY_TIME = re.compile(
+    rf"(?:[A-Za-z][\w ]{{0,39}}[:=]\s*)?{_TIME}(?:\s*[,;|]\s*{_TIME})*", re.IGNORECASE,
+)
+
+
+def _is_only_time(value: str) -> bool:
+    """True when a quoted value says when, and nothing about what."""
+    return bool(_ONLY_TIME.fullmatch(value.strip()))
+
+
 # ---------------------------------------------------------------------------
 # _verify_exact_value_in_csv — Tier 2: value verification against CSV output
 # ---------------------------------------------------------------------------
@@ -642,9 +668,12 @@ def _apply_tier2_csv_check(
     """Run Tier 2 CSV check and return a ClaimVerification.
 
     Called from both the audit_field-satisfied branch and the attestation-only
-    branch of verify_finding_claims.  Three outcomes:
+    branch of verify_finding_claims.  Four outcomes:
 
       GROUNDED     — exact_value found as a whole cell in a CSV that was read.
+      ATTESTED_ONLY — found, but every quoted value is a time. A time that
+                     exists somewhere in the output does not show what
+                     happened then.
       CONTRADICTED — at least one CSV was read and the value is not in any of
                      them.  This is the hallucination signal.
       UNGROUNDED   — no CSV could be read at all (any_read False), so the
@@ -658,6 +687,18 @@ def _apply_tier2_csv_check(
     csv_found, csv_note, any_read = _verify_exact_value_in_csv(
         csv_files, exact_value
     )
+    values = [exact_value] if isinstance(exact_value, str) else exact_value
+    if csv_found and all(_is_only_time(v) for v in values):
+        return ClaimVerification(
+            claim_text=display,
+            status="ATTESTED_ONLY",
+            supporting_invocation_id=used_inv_id,
+            note=(
+                f"Tool {tool!r} attested and {csv_note}, but the claim quotes "
+                "only a time, so what happened then was not checked. Add another "
+                "value from the same row with exact_values."
+            ),
+        )
     if csv_found:
         return ClaimVerification(
             claim_text=display,
@@ -720,7 +761,8 @@ def verify_finding_claims(
          verify the field value in the entry satisfies the expectation.
 
     GROUNDED     = exact_value found in the CSV, or an audit_field check that
-                   itself proves the claim
+                   itself proves the claim. A quote whose only
+                   values are times is never GROUNDED.
     ATTESTED_ONLY = tool attested, claim content not checked
     UNGROUNDED   = tool not in audit log OR audit_field missing in entry
     CONTRADICTED = tool found BUT audit_field check fails (hallucination)
@@ -763,6 +805,7 @@ def verify_finding_claims(
             inferred_labeled=1,
             claims=claim_results,
             passed=True,
+            confidence=confidence,
         )
 
     # --- CONFIRMED with no quotes: defensive catch ---
@@ -785,6 +828,7 @@ def verify_finding_claims(
             inferred_labeled=0,
             claims=claim_results,
             passed=False,
+            confidence=confidence,
         )
 
     # --- Main path: verify each quote ---
@@ -962,6 +1006,7 @@ def verify_finding_claims(
         claims=claim_results,
         passed=(contradicted == 0),
         attested_only=attested_only,
+        confidence=confidence,
     )
 
 
@@ -1069,6 +1114,7 @@ def build_claim_accuracy_report(results: list[VerificationResult]) -> dict:
     inferred_labeled = sum(r.inferred_labeled for r in results)
     attested_only = sum(r.attested_only for r in results)
     all_passed = all(r.passed for r in results)
+    unproven = [r.finding_id for r in results if r.confirmed_without_grounded]
 
     return {
         "total_claims": total,
@@ -1080,6 +1126,9 @@ def build_claim_accuracy_report(results: list[VerificationResult]) -> dict:
         "grounding_rate": round(grounded / total, 4) if total else 1.0,
         "hallucination_rate": round(contradicted / total, 4) if total else 0.0,
         "all_passed": all_passed,
+        # Counted apart from the claim totals: these are findings, not claims.
+        "confirmed_without_grounded": len(unproven),
+        "confirmed_without_grounded_ids": unproven,
         "tier2_verified": sum(
             1 for r in results
             for c in r.claims

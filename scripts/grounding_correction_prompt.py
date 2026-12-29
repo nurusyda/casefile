@@ -105,6 +105,8 @@ lines += [
     "     value from the parser CSV output — a single cell value, not a composite",
     "     summary string. For EvtxECmd: use PayloadData1/PayloadData2/TimeCreated.",
     "     For AmcacheParser: use Name/SHA1/FullPath field values verbatim.",
+    "     A date or time alone is not counted as grounded: add another value",
+    "     from the same row with exact_values.",
     "     CORRECT: \"exact_value\": \"Name: ExampleService\"",
     "     WRONG:   \"exact_value\": \"EID=7045 ServiceName=ExampleService executable=...\"",
     "     Do NOT construct composite strings. Copy ONE CSV cell value exactly.",
