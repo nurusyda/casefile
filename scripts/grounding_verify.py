@@ -9,7 +9,7 @@ Reads findings.json, runs verify_finding_claims() and assert_sources_attested()
 on every finding, writes analysis/claim_accuracy_report.json.
 
 Exit codes:
-  0 — all claims grounded
+  0 — nothing CONTRADICTED or UNGROUNDED (ATTESTED_ONLY claims may remain)
   2 — one or more CONTRADICTED or UNGROUNDED claims detected (triggers correction loop)
 
 Environment variables (all required):
@@ -117,7 +117,13 @@ for finding in findings:
                 f"[grounding] UNGROUNDED — {fid}: {result.ungrounded} ungrounded claim(s)",
                 flush=True,
             )
-        if result.passed:
+        if result.attested_only > 0:
+            print(
+                f"[grounding] ATTESTED_ONLY — {fid}: {result.attested_only} claim(s), "
+                "quoted value not checked",
+                flush=True,
+            )
+        elif result.passed:
             print(f"[grounding] GROUNDED ✓ — {fid}", flush=True)
 
     except Exception as exc:
@@ -146,6 +152,7 @@ if results:
         f"findings={len(results)} "
         f"claims={report.get('total_claims', '?')} "
         f"grounded={report.get('grounded', '?')} "
+        f"attested_only={report.get('attested_only', '?')} "
         f"contradicted={report.get('contradicted', '?')} "
         f"hallucination_rate={report.get('hallucination_rate', '?')}",
         flush=True,
@@ -167,5 +174,5 @@ if attestation_warnings:
         flush=True,
     )
 
-print("[grounding] All claims verified successfully. ✓", flush=True)
+print("[grounding] No contradicted or ungrounded claims. ✓", flush=True)
 sys.exit(0)

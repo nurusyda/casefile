@@ -269,7 +269,9 @@ def build_srl2018_workstation():
         result = json.load(fh)
     expected = {
         "total_claims": result["total_claims"],
-        "grounded": result["grounded"],
+        # The session report counted unchecked values as grounded.
+        "grounded": 7,
+        "attested_only": 3,
         "ungrounded": result["ungrounded"],
         "contradicted": result["contradicted"],
         "hallucination_rate": result["hallucination_rate"],
@@ -467,7 +469,9 @@ def build_srl2018_dc():
         result = json.load(fh)
     expected = {
         "total_claims": result["total_claims"],
-        "grounded": result["grounded"],
+        # The session report counted unchecked values as grounded.
+        "grounded": 11,
+        "attested_only": 1,
         "ungrounded": result["ungrounded"],
         "contradicted": result["contradicted"],
         "hallucination_rate": result["hallucination_rate"],
@@ -678,7 +682,9 @@ def build_srl2018_file():
         result = json.load(fh)
     expected = {
         "total_claims": result["total_claims"],
-        "grounded": result["grounded"],
+        # The session report counted unchecked values as grounded.
+        "grounded": 7,
+        "attested_only": 0,
         "ungrounded": result["ungrounded"],
         "contradicted": result["contradicted"],
         "hallucination_rate": result["hallucination_rate"],

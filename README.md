@@ -3,7 +3,7 @@
 [![CI](https://github.com/nurusyda/casefile/actions/workflows/ci.yml/badge.svg)](https://github.com/nurusyda/casefile/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nurusyda/casefile/blob/main/LICENSE)
 
-**Autonomous forensic investigation for Claude Code on SIFT Workstation — 0.0% hallucination across 41 reproducible claims (`bash verify.sh`, under a minute from a fresh clone), holding across all 96 claims on 4 computers (8 investigation runs) including four live re-runs.** *(See [Corrections, December 2026](#corrections-december-2026) — this figure previously said "5 hosts".)*
+**Autonomous forensic investigation for Claude Code on SIFT Workstation — 0 contradicted claims across 107 claims from 9 saved runs on 4 computers. 35 of them are grounded and 42 are attested only (quoted value not checked); 41 claims reproduce from a fresh clone with `bash verify.sh`.** *(See [Corrections, December 2026](#corrections-december-2026) for how these figures changed.)*
 
 CaseFile gives Claude Code structured access to Windows forensic artifact parsers, a
 deterministic cross-source correlation engine, and a two-tier grounding verifier
@@ -11,7 +11,7 @@ that checks every claim against actual tool output — and self-corrects when ve
 fails.
 
 Built for the SANS Find Evil Hackathon 2026. Tested against the SRL-2018 CRIMSON OSPREY
-case across four physical computers, in eight separate investigation runs: workstation
+case across four physical computers, in nine saved investigation runs: workstation
 (BASE-RD-01 — investigated twice, once from the original disk+memory images and once as
 a live re-ingest, SRL-2018-RD01), domain controller (BASE-DC), file server (BASE-FILE),
 and a second, distinct workstation examined memory-only (SRL-2018-WKSTN).
@@ -30,7 +30,7 @@ under five minutes — every claim below has a committed artifact and a one-comm
 - **0.0% hallucination, judge-reproducible.** `bash verify.sh` re-runs grounding
   verification against committed sanitized fixtures (audit logs + trimmed parser CSVs)
   and reprints the headline numbers per case and in aggregate. All four committed fixture sets
-  reproduce full Tier 1 + Tier 2 attestation. No raw evidence required.
+  reproduce their committed counts. No raw evidence required.
   *Artifact:* [`verify.sh`](verify.sh), [`fixtures/reproducibility/`](fixtures/reproducibility).
 - **0.0% false-positive rate on a benign control corpus.** A 25-row synthetic
   clean-Windows corpus is passed through all five parsers; zero rows are flagged as
@@ -92,7 +92,7 @@ SANS found that submissions which documented their own mistakes scored better th
 submissions that claimed to be perfect. In that spirit, and following CaseFile's own
 CONFIRMED / INFERRED / HYPOTHESIS rule for findings, here is what was wrong in this
 repo's own documentation, verified against the actual code, reports, and JSON files
-(not from memory), plus one item that is still open. Nothing below has been deleted
+(not from memory), plus one question that is still open. Nothing below has been deleted
 from where it originally appeared — this section documents the corrections; it doesn't
 retroactively rewrite the record.
 
@@ -102,21 +102,24 @@ retroactively rewrite the record.
   (`base-rd-01-cdrive.E01`, `base-rd01-memory.img`) — it's the same physical machine,
   investigated twice (once from the original images, once as a live re-ingest on
   2026-06-12), not two different hosts. The real count is **4 computers** (RD-01, DC,
-  FILE, WKSTN) across **8 investigation runs**. This repo's README and `docs/dataset.md`
+  FILE, WKSTN) across **9 saved runs**. This repo's README and `docs/dataset.md`
   have been corrected. The same "5 hosts" / "5/5" phrasing is still uncorrected in `DEVPOST_TEXT.md`,
   `DEVPOST_ACCURACY.md`, `docs/accuracy_report.md`, and `docs/judge_prep_final.md` —
   those are frozen hackathon-submission artifacts and were left as originally
   submitted rather than silently edited after the fact.
 
-- **OPEN QUESTION — "run 77 of 107."** I searched this repository's git history (240
-  commits), `audit/mcp.jsonl` (23,907 lines), `audit/ralph.jsonl`, every report, every
-  result file, and `analysis/progress.txt`, and found no occurrence of "107" or "77 of
-  107" anywhere — not as a run count, a claim count, a session number, or a line
-  count. I'm not filling this in with a guess. If this refers to something in your
-  physical SANS FOR508 case papers (an exercise number, a page, a run index in the
-  course's own materials) rather than something in this repository, I need you to
-  point me at it before I can either add the missing run or state concretely why it
-  was left out.
+- **CONFIRMED — one saved run was missing from the results table.**
+  `results/live_sift_ova_run_2026-06-13/SRL-2018-DC_accuracy.json` (11 claims, 3 grounded)
+  was not in it. With that run, the 9 saved runs add up to **107 claims, 77 of them
+  counted as grounded** at the time they were saved. An earlier version of this section
+  said the "77 of 107" figure could not be found; that search looked for the text and did
+  not add up the files.
+
+- **CONFIRMED — 42 of those 77 quote a value that was never checked.** The verifier
+  marked a claim GROUNDED when it quoted a value from a tool that writes no CSV to
+  compare it with: memory output and `correlate_evidence` results. Those claims are now reported separately as
+  **ATTESTED_ONLY**: the tool call is in the audit log, the value is unverified. That
+  leaves **35 grounded** and **42 attested only**.
 
 - **HYPOTHESIS — the case clues may be dated 2023, not 2018.** Every in-repo timestamp
   (file-system metadata inside the disk/memory images, e.g. `2018-05-07T19:29:07Z` for
@@ -125,12 +128,12 @@ retroactively rewrite the record.
   SANS FOR508's "Stark Research Labs" scenario (the same case family this appears to
   be drawn from) describe a substantial FOR508 course material update in 2023, and one
   independent public write-up of this same scenario states the incident was "declared
-  on 2023-01-24." I cannot confirm from inside this repo whether `prd.json`'s IOC list
+  on 2023-01-24." Nothing inside this repo shows whether `prd.json`'s IOC list
   (`known_iocs`, `suspicious_patterns`) and the case debrief behind
   `ground_truth_CRIMSON_OSPREY.json` were drawn from a 2018-dated version of the case
-  or the 2023 course update — only your physical SANS case papers can settle that.
-  Treat the 2018 timestamps in this repo as the disk image's internal clock, not
-  necessarily the course material's publication date, until you've checked.
+  or the 2023 course update; only the original SANS case materials can settle that.
+  Until then, the 2018 timestamps in this repo are the disk image's internal clock, not
+  necessarily the course material's publication date.
 
 - **CONFIRMED — `ground_truth_CRIMSON_OSPREY.json` no longer says "manually verified."**
   Its `description` field read *"Manually verified against case debrief"* — an
@@ -167,34 +170,46 @@ retroactively rewrite the record.
   DC case and 19 in total; they are now **11** and **27**. The verifier used to pass a
   claim when it could not read the CSV, and two DC CSVs had never been committed.
   `results/SRL-2018-DC_session19.json` still records 3, as it did at the time. Tests:
-  672, now **683**. Knowledge records: 260, now **259** (one case-specific record removed).
+  672, now **689**. Knowledge records: 260, now **259** (one case-specific record removed).
 
 ---
 
 ## Results
 
-Post-correction grounding verification across all eight investigation runs on four computers (see [Corrections, December 2026](#corrections-december-2026)) from the CRIMSON OSPREY case:
+Post-correction grounding verification across all nine saved runs on four computers (see [Corrections, December 2026](#corrections-december-2026)) from the CRIMSON OSPREY case:
 
-Evidence types covered. Three disk + memory pairs (workstation BASE-RD-01, domain controller BASE-DC, file server BASE-FILE) plus one memory-only investigation (base-wkstn-01, on a clean SIFT OVA), plus four live re-runs on clean SIFT Workstation 2024.4 OVA (2026-06-12 and 2026-06-13). All cases were sourced from the same SRL-2018 CRIMSON OSPREY intrusion. The memory-only cases demonstrate that CaseFile's grounding architecture works for live-acquisition forensics — not just disk artifacts — including transparent traceability gaps when Volatility3's symbol resolution fails on a specific Windows build.
+Evidence types covered. Three disk + memory pairs (workstation BASE-RD-01, domain controller BASE-DC, file server BASE-FILE) plus one memory-only investigation (base-wkstn-01, on a clean SIFT OVA), plus five live re-runs on clean SIFT Workstation 2024.4 OVA (2026-06-12 and 2026-06-13). All cases were sourced from the same SRL-2018 CRIMSON OSPREY intrusion. The memory-only cases demonstrate that CaseFile's grounding architecture works for live-acquisition forensics — not just disk artifacts — including transparent traceability gaps when Volatility3's symbol resolution fails on a specific Windows build.
 
-| Dataset | Host role | Claims | Grounded | Tier 2 | Halluc. | verify.sh |
-|---|---|---|---|---|---|---|
-| SRL-2018 | Workstation (disk+mem) | 10 | 10 (100%) | 7 | 0.0% | ✅ fixture |
-| SRL-2018-DC | Domain Controller | 12 | 12 (100%) | 11 | 0.0% | ✅ fixture |
-| SRL-2018-FILE | File Server | 9 | 7 (77.8%) | 6 | 0.0% | ✅ fixture |
-| SRL-2018-WKSTN | base-wkstn-01 (memory only) | 10 | 6 (60.0%) | 3 | 0.0% | ✅ fixture |
-| SRL-2018-RD01 | base-rd-01 (live, 2026-06-12) | 14 | 14 (100%) | — | 0.0% | live re-run |
-| SRL-2018-FILE (live) | File Server (mem-only, 06-13) | 15 | 3 (20.0%) | 0 | 0.0% | live re-run |
-| SRL-2018-WKSTN (live) | Workstation (mem-only, 06-13) | 12 | 8 (66.7%) | 0 | 0.0% | live re-run |
-| SRL-2018 (live) | Workstation (disk+mem, 06-13) | 14 | 14 (100%) | 0 | 0.0% | live re-run |
-| **Aggregate** | **4 computers, 8 investigation runs** | **96** | **74 (77.1%)** | **27** | **0.0%** | **41 reproducible** |
+| Dataset | Host role | Claims | Grounded | Attested only | Tier 2 | Halluc. | verify.sh |
+|---|---|---|---|---|---|---|---|
+| SRL-2018 | Workstation (disk+mem) | 10 | 7 (70.0%) | 3 | 7 | 0.0% | ✅ fixture |
+| SRL-2018-DC | Domain Controller | 12 | 11 (91.7%) | 1 | 11 | 0.0% | ✅ fixture |
+| SRL-2018-FILE | File Server | 9 | 7 (77.8%) | 0 | 6 | 0.0% | ✅ fixture |
+| SRL-2018-WKSTN | base-wkstn-01 (memory only) | 10 | 3 (30.0%) | 3 | 3 | 0.0% | ✅ fixture |
+| SRL-2018-RD01 | base-rd-01 (live, 2026-06-12) | 14 | 0 (0.0%) | 14 | 0 | 0.0% | live re-run |
+| SRL-2018-DC (live) ¹ | Domain Controller (06-12) | 11 | 3 (27.3%) | 0 | 0 | 0.0% | live re-run |
+| SRL-2018-FILE (live) ¹ | File Server (mem-only, 06-13) | 15 | 3 (20.0%) | 0 | 0 | 0.0% | live re-run |
+| SRL-2018-WKSTN (live) ¹ | Workstation (mem-only, 06-13) | 12 | 1 (8.3%) | 7 | 0 | 0.0% | live re-run |
+| SRL-2018 (live) | Workstation (disk+mem, 06-13) | 14 | 0 (0.0%) | 14 | 0 | 0.0% | live re-run |
+| **Aggregate** | **4 computers, 9 saved runs** | **107** | **35 (32.7%)** | **42** | **27** | **0.0%** | **41 reproducible** |
 
-Reproducible core: the four `✅ fixture` rows (41 claims) reproduce from a fresh clone via `bash verify.sh`, no raw evidence required. The four live re-runs add breadth (live SIFT OVA, real token capture) and are documented with sanitized audit samples in `results/`. Hallucination rate = CONTRADICTED / total = 0.0% on every dataset.
+¹ These files show the first pass, before correction. The DC file was saved before its 5
+ungrounded claims were corrected: they quote `total_records`, a field the audit log calls
+`parsed_record_count`. The commit that added the FILE and WKSTN files (`07022bc`) reports
+that their ungrounded claims were corrected afterwards. No corrected report from these
+three live runs is saved in the repository.
 
-- **Grounded claim**: invocation ID found in audit log AND exact value found in parser CSV output
+The fixture rows are what `verify.sh` produces today. The live rows are recounted from
+their saved findings under the ATTESTED_ONLY rule; the saved files are unchanged and still
+show 77 claims as grounded in total.
+
+Reproducible core: the four `✅ fixture` rows (41 claims: 28 grounded, 7 attested only, 6 ungrounded) reproduce from a fresh clone via `bash verify.sh`, no raw evidence required. The five live re-runs add breadth (live SIFT OVA, real token capture) and are saved in `results/`. Hallucination rate = CONTRADICTED / total = 0.0% on every dataset. An attested-only value was never compared, so it could not have been contradicted.
+
+- **Grounded claim**: invocation ID found in audit log, and any quoted value found in parser CSV output (a claim that quotes no value rests on the tool call alone)
+- **Attested only**: invocation ID found, a value is quoted, but there is no CSV to compare it with. It does not trigger the correction loop
 - **Tier 2 verified**: claim passed CSV cell-value verification (only applicable to tools that produce CSV output — Amcache, Registry, Event Logs, MFT, Hayabusa)
 - **Hallucination rate**: `CONTRADICTED / total_claims`. A CONTRADICTED claim means the cited value was not found in tool output — the AI fabricated it.
-- **Ungrounded claims** (SRL-2018-FILE: 2, SRL-2018-WKSTN: 4, live FILE: 12, live WKSTN: 4): audit field missing from audit entry — traceability gap, not fabrication
+- **Ungrounded claims** (SRL-2018-FILE: 2, SRL-2018-WKSTN: 4, live DC: 5, live FILE: 12, live WKSTN: 2): audit field missing from audit entry — traceability gap, not fabrication
 - **False-positive rate on a benign control corpus: 0.0%** (0 of 25 synthetic benign rows flagged across all five parsers; `tests/test_false_positive.py`)
 
 Source files:
@@ -246,11 +261,11 @@ required**. The script copies each fixture into a temp directory, expands path t
 runs the same `scripts/grounding_verify.py` that ralph.sh uses, and diffs the resulting
 claim-accuracy report against the committed expected values. Exit 0 only if every case
 reproduces its committed `total_claims`, `grounded`, `contradicted`, `hallucination_rate`,
-and `tier2_verified`.
+`attested_only`, and `tier2_verified`.
 
-- **All four cases** reproduce full Tier 1 + Tier 2 attestation — minimal parser CSVs
-  are committed alongside the sanitized audit log for every case, so exact-value CSV
-  checks reproduce across the board.
+- **All four cases** reproduce their committed counts. Minimal parser CSVs are committed
+  alongside each sanitized audit log, so values quoted from CSV-writing tools are checked
+  cell by cell. Memory and correlation values have no CSV and count as attested only.
 
   Or walk a single finding by hand: [docs/manual_verification.md](docs/manual_verification.md). It's the artifact equivalent of showing your work on a math test — the answer was already correct, but seeing one example computed by hand makes the whole sheet land harder.
 
@@ -265,7 +280,7 @@ directory. The agent cannot bypass the grounding verifier because the verifier
 runs as a separate, deterministic post-investigation step that exits non-zero on
 any contradicted claim.
 
-CaseFile's measured hallucination rate: **0.0%** — 0 contradicted across the 41-claim reproducible core and across all 96 claims on four computers (eight investigation runs).
+CaseFile's measured hallucination rate: **0.0%** — 0 contradicted across the 41-claim reproducible core and across all 107 claims on four computers (nine saved runs). 42 of those 107 are attested only, so their values were not checked.
 
 > **Note on SRL-2018-FILE grounding (77.8%):** Two claims are marked UNGROUNDED because
 > the audit entry lacked a `csv_files` field — the Amcache and MFT parsers produced 0
@@ -306,7 +321,7 @@ opens the actual CSV output files produced by the parser and verifies that the
 data (Tier 2). This catches the "correct tool, wrong value" failure mode — e.g.,
 citing a SHA1 hash that does not exist in the Amcache CSV. Tier 2 fires for all
 tools that produce CSV output (Amcache, Registry, Event Logs, MFT, Hayabusa);
-Prefetch and memory are Tier 1 only. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+Memory output has no CSV, so a quoted memory value is reported as ATTESTED_ONLY. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 for the full design.
 
 **Token usage.** Per-iteration token counts and `total_cost_usd` from Claude Code are
@@ -465,7 +480,7 @@ fundamentally different approaches:
 
 - **CaseFile** compresses the examiner loop: autonomous investigation with
   post-hoc grounding verification of every claim against actual tool output.
-  Measured hallucination rate: 0.0% across the 41-claim reproducible core (and all 96 claims). Strength is depth
+  Measured hallucination rate: 0.0% across the 41-claim reproducible core (and all 107 claims). Strength is depth
   of verification, not breadth of tool coverage.
 - **Valhuntir** provides breadth and human-in-the-loop discipline: 15 parsers,
   Hayabusa Sigma rules, OpenSearch indexing, RAG with 22,000+ records, multi-VM
@@ -486,9 +501,8 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
   Windows XP Event Log files (.evt) cannot be parsed.
 - **No OpenSearch indexing** — findings live in `findings.json` with no full-text
   search or dashboard integration. Cross-case correlation requires manual grep or jq.
-- **Tier 2 coverage gap** — Prefetch (pyscca) and Memory (Volatility 3) do not
-  produce CSV output in a format the verifier can read; these tools get Tier 1
-  attestation only.
+- **Tier 2 coverage gap** — Memory (Volatility 3) does not produce CSV output the
+  verifier can read, so quoted memory values are reported as ATTESTED_ONLY.
 - **Single examiner only** — no multi-examiner export/merge workflow.
 - **No case management UI** — all interaction is CLI + Claude Code terminal.
 - **Live Amcache/MFT parsers may produce 0 entries** on some hive versions —
@@ -503,7 +517,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 - [ ] OpenSearch indexing for cross-case finding search and dashboards
 - [ ] XP .evt support via a separate parser path
-- [ ] Tier 2 CSV coverage for Prefetch and Memory (bridge the format gap)
+- [ ] Tier 2 CSV coverage for Memory (bridge the format gap)
 - [ ] Multi-examiner merge workflow
 - [ ] Browser-based review portal
 - [ ] Plaso/log2timeline integration for supertimeline generation
@@ -545,7 +559,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 683 passed
+# 689 passed
 ```
 
 ---
@@ -591,7 +605,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       683 tests
+├── tests/                       689 tests
 └── LICENSE                      MIT
 ```
 

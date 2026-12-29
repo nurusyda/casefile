@@ -209,16 +209,18 @@ PROMPT_EOF
         # come from scripts/grounding_verify.py in PHASE 2 below, which computes
         # them from findings.json and the audit log.
         log "=== MODEL SELF-REPORT (not verified — see PHASE 2 for measured results) ==="
-        # Quoted heredoc + env vars: CLAUDE_OUTPUT is untrusted model text and
-        # must never be interpolated into Python source. It previously landed
-        # inside a triple-quoted literal, where a quote sequence in model output
-        # would terminate the string and execute whatever followed.
-        CLAUDE_OUTPUT="${CLAUDE_OUTPUT}" PRD_FILE="${PRD_FILE}" ITERATION="${iteration}" \
+        # CLAUDE_OUTPUT is untrusted model text, so it is never interpolated into
+        # Python source (quoted heredoc). It goes through a temp file because one
+        # environment variable is limited to about 128 KB.
+        OUTPUT_TMP=$(mktemp)
+        trap 'rm -f "${OUTPUT_TMP}"' EXIT
+        printf '%s' "${CLAUDE_OUTPUT}" > "${OUTPUT_TMP}"
+        OUTPUT_FILE="${OUTPUT_TMP}" PRD_FILE="${PRD_FILE}" ITERATION="${iteration}" \
         python3 - <<'PYEOF'
 import json, os, re
 
 prd = json.load(open(os.environ['PRD_FILE']))
-output = os.environ.get('CLAUDE_OUTPUT', '')
+output = open(os.environ['OUTPUT_FILE'], encoding='utf-8', errors='replace').read()
 
 UNIVERSAL_CHECKPOINTS = [
     {"id": "CP1", "tactic": "TA0001",

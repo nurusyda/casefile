@@ -986,7 +986,7 @@ class TestVerifyFindingClaimsTier2AttestedBranch:
         note = result.claims[0].note
         assert "Tier 1" in note or "attested" in note.lower()
 
-    def test_no_csv_files_in_audit_falls_through_to_tier1_grounded(self, tmp_path):
+    def test_no_csv_files_in_audit_is_attested_only(self, tmp_path):
         import json
         inv_id = "inv_nocsv001"
         audit = tmp_path / "mcp.jsonl"
@@ -1022,7 +1022,8 @@ class TestVerifyFindingClaimsTier2AttestedBranch:
             }],
         }
         result = verify_finding_claims(finding, str(audit))
-        assert result.grounded == 1
+        assert result.grounded == 0
+        assert result.attested_only == 1
         assert result.contradicted == 0
         note = result.claims[0].note
         assert "Tier 1" in note or "csv_files" in note.lower() or "attested" in note.lower()
@@ -1135,6 +1136,76 @@ class TestTier2UnreadableCsvIsUngrounded:
         result = verify_finding_claims(self._finding(inv_id), str(audit))
         assert result.contradicted == 1
         assert result.grounded == 0
+
+
+# ===========================================================================
+# ATTESTED_ONLY: a quoted value with no CSV to check it against
+# The PID and process name below are invented; no tool ever produced them.
+# ===========================================================================
+
+class TestAttestedOnly:
+
+    def _result(self, tmp_path, quote_extra, confidence="CONFIRMED"):
+        import json
+        from mcp_server.tools.grounding import verify_finding_claims
+        audit = tmp_path / "mcp.jsonl"
+        audit.write_text(json.dumps({
+            "invocation_id": "mem-madeup01", "tool": "Volatility3",
+            "plugin": "windows.pslist", "parsed_record_count": 129,
+        }) + "\n", encoding="utf-8")
+        finding = {"id": "F-mem-001", "confidence": confidence, "evidence_quotes": [{
+            "tool": "parse_memory", "claim": "madeup_proc.exe is PID 99999",
+            "invocation_id": "mem-madeup01", **quote_extra,
+        }]}
+        return verify_finding_claims(finding, str(audit))
+
+    def test_invented_memory_value_is_not_grounded(self, tmp_path):
+        result = self._result(tmp_path, {"exact_value": "99999"})
+        assert result.claims[0].status == "ATTESTED_ONLY"
+        assert (result.attested_only, result.grounded) == (1, 0)
+        assert (result.ungrounded, result.contradicted) == (0, 0)
+        assert result.grounding_rate == 0.0
+        assert result.passed is True
+
+    def test_passing_audit_field_does_not_vouch_for_the_value(self, tmp_path):
+        result = self._result(tmp_path, {
+            "exact_value": "99999",
+            "audit_field": "parsed_record_count", "audit_expected": "> 0",
+        })
+        assert result.claims[0].status == "ATTESTED_ONLY"
+
+    def test_claim_that_quotes_no_value_stays_grounded(self, tmp_path):
+        result = self._result(tmp_path, {})
+        assert result.claims[0].status == "GROUNDED"
+        assert result.attested_only == 0
+
+    def test_report_counts_it_separately(self, tmp_path):
+        from mcp_server.tools.grounding import build_claim_accuracy_report
+        report = build_claim_accuracy_report([self._result(tmp_path, {"exact_value": "99999"})])
+        assert report["attested_only"] == 1
+        assert report["grounded"] == 0
+        assert report["findings"][0]["attested_only"] == 1
+
+    def test_does_not_trigger_the_correction_loop(self, tmp_path):
+        import json, os, subprocess, sys
+        from pathlib import Path
+        self._result(tmp_path, {})  # writes the audit log
+        findings = tmp_path / "findings.json"
+        findings.write_text(json.dumps([{
+            "id": "F-mem-001", "confidence": "CONFIRMED", "evidence_quotes": [{
+                "tool": "parse_memory", "claim": "madeup_proc.exe is PID 99999",
+                "invocation_id": "mem-madeup01", "exact_value": "99999",
+            }],
+        }]), encoding="utf-8")
+        root = Path(__file__).resolve().parent.parent
+        env = {**os.environ, "CASE_DIR": str(tmp_path), "PYTHONPATH": str(root),
+               "AUDIT_LOG": str(tmp_path / "mcp.jsonl"), "FINDINGS_FILE": str(findings),
+               "CLAIM_REPORT": str(tmp_path / "report.json")}
+        for script in ("grounding_verify.py", "grounding_recheck.py"):
+            run = subprocess.run([sys.executable, str(root / "scripts" / script)],
+                                 env=env, capture_output=True, text=True, timeout=60)
+            assert run.returncode == 0, run.stdout + run.stderr
+            assert "attested_only=1" in run.stdout
 
 
 # ===========================================================================

@@ -76,6 +76,7 @@ inferred  = [f for f in findings if f.get("confidence") == "INFERRED"]
 hypotheses = [f for f in findings if f.get("confidence") == "HYPOTHESIS"]
 total_claims   = accuracy.get("total_claims", "—")
 grounded       = accuracy.get("grounded", "—")
+attested_only  = accuracy.get("attested_only", "—")
 hallucination  = accuracy.get("hallucination_rate", "—")
 if isinstance(hallucination, float):
     hallucination = f"{hallucination:.1%}"
@@ -114,6 +115,7 @@ p()
 p(f"All findings were verified by the anti-hallucination grounding pipeline:")
 p(f"- **Total claims:** {total_claims}")
 p(f"- **Grounded:** {grounded}")
+p(f"- **Attested only (value not checked):** {attested_only}")
 p(f"- **Hallucination rate:** {hallucination}")
 p()
 p("Every claim is traceable to a specific tool invocation in `audit/mcp.jsonl` "
@@ -130,6 +132,7 @@ p(f"| INFERRED | {len(inferred)} |")
 p(f"| HYPOTHESES | {len(hypotheses)} |")
 p(f"| Total claims verified | {total_claims} |")
 p(f"| Claims grounded | {grounded} |")
+p(f"| Attested only (value not checked) | {attested_only} |")
 p(f"| Hallucination rate | {hallucination} |")
 p(f"| MITRE techniques identified | {len(mitre)} |")
 hr()

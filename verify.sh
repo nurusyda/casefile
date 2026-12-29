@@ -87,6 +87,7 @@ for case_fixture_dir in "$FIXTURES_DIR"/*/; do
         actual_total=$(jq -r '.total_claims' "$CLAIM_REPORT_FILE")
         actual_grounded=$(jq -r '.grounded' "$CLAIM_REPORT_FILE")
         actual_ungrounded=$(jq -r '.ungrounded' "$CLAIM_REPORT_FILE")
+        actual_attested=$(jq -r '.attested_only' "$CLAIM_REPORT_FILE")
         actual_contradicted=$(jq -r '.contradicted' "$CLAIM_REPORT_FILE")
         actual_halluc=$(jq -r '.hallucination_rate' "$CLAIM_REPORT_FILE")
         actual_tier2=$(jq -r '.tier2_verified' "$CLAIM_REPORT_FILE")
@@ -95,6 +96,7 @@ for case_fixture_dir in "$FIXTURES_DIR"/*/; do
         actual_total="ERR"
         actual_grounded="ERR"
         actual_ungrounded="ERR"
+        actual_attested="ERR"
         actual_contradicted="ERR"
         actual_halluc="ERR"
         actual_tier2="ERR"
@@ -104,6 +106,7 @@ for case_fixture_dir in "$FIXTURES_DIR"/*/; do
     expected_total=$(jq -r '.total_claims' "$CASE_ABS/expected.json")
     expected_grounded=$(jq -r '.grounded' "$CASE_ABS/expected.json")
     expected_ungrounded=$(jq -r '.ungrounded' "$CASE_ABS/expected.json")
+    expected_attested=$(jq -r '.attested_only' "$CASE_ABS/expected.json")
     expected_contradicted=$(jq -r '.contradicted' "$CASE_ABS/expected.json")
     expected_halluc=$(jq -r '.hallucination_rate' "$CASE_ABS/expected.json")
     expected_tier2=$(jq -r '.tier2_verified' "$CASE_ABS/expected.json")
@@ -123,6 +126,11 @@ for case_fixture_dir in "$FIXTURES_DIR"/*/; do
     if [ "$actual_contradicted" != "$expected_contradicted" ]; then
         result="FAIL"
         mismatches="$mismatches contradicted($actual_contradicted!=$expected_contradicted)"
+    fi
+
+    if [ "$actual_attested" != "$expected_attested" ]; then
+        result="FAIL"
+        mismatches="$mismatches attested_only($actual_attested!=$expected_attested)"
     fi
 
     # Hallucination rate: compare as float strings
@@ -146,29 +154,29 @@ for case_fixture_dir in "$FIXTURES_DIR"/*/; do
         FAILED_CASES+=("$case_name$mismatches")
     fi
 
-    # Format: CASE | claims | grounded | contradicted | halluc% | tier2 | RESULT
-    printf -v row "%-18s | %6s | %8s | %12s | %7s | %5s | %s" \
-        "$case_name" "$actual_total" "$actual_grounded" "$actual_contradicted" \
+    # Format: CASE | claims | grounded | attested | contradicted | halluc% | tier2 | RESULT
+    printf -v row "%-18s | %6s | %8s | %8s | %12s | %7s | %5s | %s" \
+        "$case_name" "$actual_total" "$actual_grounded" "$actual_attested" "$actual_contradicted" \
         "$actual_halluc" "$tier2_display" "$result"
     TABLE_ROWS+=("$row")
 
     # Print per-case detail
-    echo "  $case_name: claims=$actual_total grounded=$actual_grounded" \
+    echo "  $case_name: claims=$actual_total grounded=$actual_grounded attested_only=$actual_attested" \
          "contradicted=$actual_contradicted halluc%=$actual_halluc" \
          "tier2=$tier2_display → $result$tier2_note"
 done
 
 # ── Print fixed-width table ──────────────────────────────────────────────────
 echo ""
-echo "CASE               | claims | grounded | contradicted | halluc% | tier2 | RESULT"
-echo "--------------------+--------+----------+--------------+---------+-------+-------"
+echo "CASE               | claims | grounded | attested | contradicted | halluc% | tier2 | RESULT"
+echo "--------------------+--------+----------+----------+--------------+---------+-------+-------"
 for row in "${TABLE_ROWS[@]}"; do
     echo "$row"
 done
 
 # ── Aggregate line ──────────────────────────────────────────────────────────
 # Re-read all produced reports for aggregate
-agg_total=0 agg_grounded=0 agg_contradicted=0
+agg_total=0 agg_grounded=0 agg_attested=0 agg_contradicted=0
 for case_fixture_dir in "$FIXTURES_DIR"/*/; do
     case_name=$(basename "$case_fixture_dir")
     CASE_ABS="$WORKDIR/$case_name"
@@ -176,6 +184,7 @@ for case_fixture_dir in "$FIXTURES_DIR"/*/; do
     if [ -f "$REPORT" ]; then
         agg_total=$((agg_total + $(jq '.total_claims' "$REPORT")))
         agg_grounded=$((agg_grounded + $(jq '.grounded' "$REPORT")))
+        agg_attested=$((agg_attested + $(jq '.attested_only' "$REPORT")))
         agg_contradicted=$((agg_contradicted + $(jq '.contradicted' "$REPORT")))
     fi
 done
@@ -186,10 +195,10 @@ else
     agg_halluc="0.0"
 fi
 
-printf -v agg_row "%-18s | %6d | %8d | %12d | %7s | %5s | %s" \
-    "AGGREGATE" "$agg_total" "$agg_grounded" "$agg_contradicted" \
+printf -v agg_row "%-18s | %6d | %8d | %8d | %12d | %7s | %5s | %s" \
+    "AGGREGATE" "$agg_total" "$agg_grounded" "$agg_attested" "$agg_contradicted" \
     "$agg_halluc" "-" ""
-echo "--------------------+--------+----------+--------------+---------+-------+-------"
+echo "--------------------+--------+----------+----------+--------------+---------+-------+-------"
 echo "$agg_row"
 echo ""
 
@@ -197,7 +206,7 @@ echo ""
 if [ "$FAIL_COUNT" -eq 0 ]; then
     echo "✓ All $PASS_COUNT case(s) PASSED reproducibility check."
     echo ""
-    echo "  All four fixture cases reproduce full Tier 1 + Tier 2 attestation."
+    echo "  All four fixture cases reproduce their committed counts."
     exit 0
 else
     echo "✗ $FAIL_COUNT case(s) FAILED reproducibility check:"

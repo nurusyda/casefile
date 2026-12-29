@@ -77,6 +77,7 @@ else:
         "ungrounded": 0,
         "contradicted": total_contradicted,
         "inferred_labeled": 0,
+        "attested_only": 0,
         "grounding_rate": 0.0,
         "hallucination_rate": 1.0,
         "all_passed": False,
@@ -89,7 +90,8 @@ with open(claim_report_path, "w", encoding="utf-8") as fh:
     json.dump(report, fh, indent=2)
 print(
     f"[grounding-recheck] hallucination_rate={report.get('hallucination_rate')} "
-    f"contradicted={report.get('contradicted')}",
+    f"contradicted={report.get('contradicted')} "
+    f"attested_only={report.get('attested_only')}",
     flush=True,
 )
 
