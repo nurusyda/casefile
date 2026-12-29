@@ -14,7 +14,7 @@ DEEPSEEK_ENDPOINT="https://api.deepseek.com/chat/completions"
 
 declare -a FILES=()
 
-if [[ -z "${DEEPSEEK_API_KEY:-}" ]]; then
+if [[ "${1:-}" != "--list" && -z "${DEEPSEEK_API_KEY:-}" ]]; then
     echo "ERROR: DEEPSEEK_API_KEY not set." >&2
     exit 1
 fi
@@ -60,18 +60,27 @@ collect_files() {
     fi
 }
 
-# Case material is never sent to the review API.
-is_case_data() {
+# Only the project's own code is ever sent to the review API.
+is_sendable() {
     local rel
-    rel=$(realpath -m --relative-to="$REPO_ROOT" -- "$1") || return 0
-    rel="/${rel,,}"
+    rel=$(realpath -m --relative-to="$REPO_ROOT" -- "$1") || return 1
+    case "/${rel,,}/" in
+        */fixtures/*|*/reports/*|*/results/*) return 1 ;;
+    esac
     case "$rel" in
-        */fixtures/*|*/reports/*|*/results/*|*.csv|*.jsonl) return 0 ;;
+        ralph.sh|verify.sh) return 0 ;;
+        mcp_server/*.py|mcp_server/*.sh|scripts/*.py|scripts/*.sh|tests/*.py|tests/*.sh) return 0 ;;
         *) return 1 ;;
     esac
 }
 
 main() {
+    local list_only=0
+    if [[ "${1:-}" == "--list" ]]; then
+        list_only=1
+        shift
+    fi
+
     collect_files "$@"
 
     if [[ ${#FILES[@]} -eq 0 ]]; then
@@ -79,12 +88,22 @@ main() {
         exit 0
     fi
 
+    # --list prints the files that would be sent, then exits. Sends nothing.
+    if [[ "$list_only" -eq 1 ]]; then
+        for file in "${FILES[@]}"; do
+            if is_sendable "$file" && file -b --mime-type "$file" | grep -q "^text/"; then
+                echo "$file"
+            fi
+        done
+        exit 0
+    fi
+
     # Ensure audit directory exists (Forensic Law 6)
     mkdir -p "$(dirname "$AUDIT_FILE")"
 
     for file in "${FILES[@]}"; do
-        if is_case_data "$file"; then
-            echo "Skipping case data: $file"
+        if ! is_sendable "$file"; then
+            echo "Skipping (not project code): $file"
             continue
         fi
 

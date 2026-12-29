@@ -89,39 +89,57 @@ def ensure_git_repo() -> None:
         die("Not inside a git repository. cd into your project root first.")
 
 
-# Case material is never sent to the review API.
-_SKIP_DIRS = ("fixtures", "reports", "results")
-_SKIP_SUFFIXES = (".csv", ".jsonl")
-_DIFF_EXCLUDES = [
-    *(f":(top,exclude,glob,icase)**/{d}/**" for d in _SKIP_DIRS),
-    *(f":(top,exclude,glob,icase)**/*{s}" for s in _SKIP_SUFFIXES),
+# Only the project's own code is ever sent to the review API.
+_SEND_DIRS = ("mcp_server", "scripts", "tests")
+_SEND_SUFFIXES = (".py", ".sh")
+_SEND_FILES = ("ralph.sh", "verify.sh")
+_CASE_DIRS = ("fixtures", "reports", "results")
+_DIFF_PATHS = [
+    *(f":(top,glob){d}/**/*{s}" for d in _SEND_DIRS for s in _SEND_SUFFIXES),
+    *(f":(top){f}" for f in _SEND_FILES),
+    *(f":(top,exclude,glob,icase)**/{d}/**" for d in _CASE_DIRS),
 ]
 
 
-def _is_case_data(path: str) -> bool:
+def _is_sendable(path: str) -> bool:
     p = Path(path)
-    return p.suffix.lower() in _SKIP_SUFFIXES or any(
-        part.lower() in _SKIP_DIRS for part in p.parts[:-1]
+    if p.is_symlink():
+        return False
+    if p.as_posix() in _SEND_FILES:
+        return True
+    return (
+        len(p.parts) > 1
+        and p.parts[0] in _SEND_DIRS
+        and p.suffix in _SEND_SUFFIXES
+        and not any(part.lower() in _CASE_DIRS for part in p.parts[:-1])
     )
+
+
+_MODE_ARGS = {"staged": ["--cached"], "unstaged": [], "all": ["HEAD"]}
+_MODE_LABELS = {
+    "staged": "STAGED CHANGES (git diff --cached)",
+    "unstaged": "UNSTAGED CHANGES (git diff)",
+    "all": "ALL UNCOMMITTED CHANGES (git diff HEAD)",
+}
+
+
+def _diff_files(mode: str) -> list[str]:
+    """Changed files (including deletions) that are allowed to be sent."""
+    names = run_git(["diff", *_MODE_ARGS[mode], "--name-only", "--no-renames", "--", *_DIFF_PATHS])
+    return [f for f in names.splitlines() if _is_sendable(f)]
 
 
 def capture_diff(mode: str) -> tuple[str, str]:
     """Return (diff_text, summary) for the requested mode."""
-    if mode == "staged":
-        diff  = run_git(["diff", "--cached", "--no-color", "-U5", "--", *_DIFF_EXCLUDES])
-        files = run_git(["diff", "--cached", "--name-status", "--", *_DIFF_EXCLUDES]).strip()
-        label = "STAGED CHANGES (git diff --cached)"
-    elif mode == "unstaged":
-        diff  = run_git(["diff", "--no-color", "-U5", "--", *_DIFF_EXCLUDES])
-        files = run_git(["diff", "--name-status", "--", *_DIFF_EXCLUDES]).strip()
-        label = "UNSTAGED CHANGES (git diff)"
-    elif mode == "all":
-        diff  = run_git(["diff", "HEAD", "--no-color", "-U5", "--", *_DIFF_EXCLUDES])
-        files = run_git(["diff", "HEAD", "--name-status", "--", *_DIFF_EXCLUDES]).strip()
-        label = "ALL UNCOMMITTED CHANGES (git diff HEAD)"
-    else:
-        die(f"Unknown diff mode: {mode}")
-    return diff, f"{label}\n{files or '(no files)'}"
+    label = _MODE_LABELS[mode]
+    paths = _diff_files(mode)
+    if not paths:
+        # Never call git diff with an empty path list: that means "everything".
+        return "", f"{label}\n(no files)"
+    spec = ["--no-renames", "--", *(f":(top,literal){f}" for f in paths)]
+    diff = run_git(["diff", *_MODE_ARGS[mode], "--no-color", "-U5", *spec])
+    files = run_git(["diff", *_MODE_ARGS[mode], "--name-status", *spec]).strip()
+    return diff, f"{label}\n{files}"
 
 
 # --------------------------------------------------------------------------- #
@@ -140,7 +158,7 @@ def _changed_files(mode: str, py_only: bool = False) -> list[str]:
         parts = line.split("\t")
         if len(parts) >= 2 and parts[0] != "D":
             f = parts[-1]
-            if _is_case_data(f):
+            if not _is_sendable(f):
                 continue
             if py_only and not f.endswith(".py"):
                 continue
@@ -279,7 +297,7 @@ def full_file_context(mode: str, max_bytes_per_file: int = 40_000) -> str:
         return ""
     # Pull in parser/reference files that changed files import from
     deps = _discover_dependencies(changed)
-    all_files = changed + deps
+    all_files = [f for f in changed + deps if _is_sendable(f)]
     _SECRET_RE = _secret_re()
     sections = [
         "FULL FILE CONTENT (use this to verify imports, function signatures, "
@@ -313,25 +331,26 @@ def full_file_context(mode: str, max_bytes_per_file: int = 40_000) -> str:
 # --deep mode: scan all .py files 2 at a time
 # --------------------------------------------------------------------------- #
 
+def _deep_files() -> list[str]:
+    """Tracked .py files that --deep is allowed to send."""
+    tracked = run_git(["ls-files", "*.py"]).splitlines()
+    return sorted(f for f in tracked if _is_sendable(f) and "patch_" not in f)
+
+
+def list_files(mode: str, deep: bool, diff_only: bool) -> list[str]:
+    """Files whose content would be sent. Makes no network call."""
+    if deep:
+        return _deep_files()
+    files = _diff_files(mode)
+    if files and not diff_only:
+        deps = _discover_dependencies(_changed_files(mode))
+        files += [f for f in deps if _is_sendable(f)]
+    return sorted(set(files))
+
+
 def deep_scan(model: str) -> None:
     """Scan all .py files in the repo 2 at a time. One-time full audit."""
-    # Use git ls-files to get all tracked .py files regardless of cwd
-    try:
-        result = subprocess.run(
-            ["git", "ls-files", "*.py"],
-            capture_output=True, text=True, check=True,
-        )
-        py_files = sorted(
-            f for f in result.stdout.splitlines()
-            if not any(seg in f for seg in ("venv/", "__pycache__", ".git/", "patch_"))
-            and not _is_case_data(f)
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        # Fallback: glob from repo root
-        py_files = sorted(glob.glob("**/*.py", recursive=True))
-        py_files = [f for f in py_files if not any(
-            seg in f for seg in ("venv/", "__pycache__", ".git/", "patch_")
-        ) and not _is_case_data(f)]
+    py_files = _deep_files()
     if not py_files:
         print("No .py files found.")
         return
@@ -984,7 +1003,7 @@ def build_auto_context() -> str:
             )
             if _ns.returncode == 0:
                 for _f in _ns.stdout.splitlines():
-                    if _f.endswith(".py") and not _is_case_data(_f) and not any(
+                    if _f.endswith(".py") and _is_sendable(_f) and not any(
                         seg in _f for seg in ("venv/", "__pycache__", "patch_")
                     ):
                         _mod_files.add(_f)
@@ -1153,9 +1172,18 @@ def main() -> None:
         "--deep", action="store_true",
         help="Full repo audit: review all .py files 2 at a time. One-time use.",
     )
+    parser.add_argument(
+        "--list", action="store_true", dest="list_only",
+        help="Print the files that would be sent, then exit. Sends nothing.",
+    )
     args = parser.parse_args()
 
     ensure_git_repo()
+
+    if args.list_only:
+        mode = "unstaged" if args.unstaged else "all" if args.all_changes else "staged"
+        print("\n".join(list_files(mode, args.deep, args.diff_only)))
+        return
 
     if args.deep:
         deep_scan(args.model)

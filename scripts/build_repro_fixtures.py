@@ -471,7 +471,9 @@ def build_srl2018_dc():
         "ungrounded": result["ungrounded"],
         "contradicted": result["contradicted"],
         "hallucination_rate": result["hallucination_rate"],
-        "tier2_verified": result["tier2_verified"],
+        # session19 recorded 3, before the logon and Kerberos CSVs were part
+        # of this fixture; with them, 11 claims are checked cell by cell.
+        "tier2_verified": 11,
     }
     write_json(case_dir / "expected.json", expected)
 

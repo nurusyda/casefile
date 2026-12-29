@@ -163,6 +163,12 @@ retroactively rewrite the record.
   "Microsoft Advanced API" services only, with LARIAT removed from the attacker's
   column pending re-confirmation in a corrected finding.
 
+- **CONFIRMED — three counts were out of date.** Tier 2 verified claims were 3 for the
+  DC case and 19 in total; they are now **11** and **27**. The verifier used to pass a
+  claim when it could not read the CSV, and two DC CSVs had never been committed.
+  `results/SRL-2018-DC_session19.json` still records 3, as it did at the time. Tests:
+  672, now **683**. Knowledge records: 260, now **259** (one case-specific record removed).
+
 ---
 
 ## Results
@@ -174,14 +180,14 @@ Evidence types covered. Three disk + memory pairs (workstation BASE-RD-01, domai
 | Dataset | Host role | Claims | Grounded | Tier 2 | Halluc. | verify.sh |
 |---|---|---|---|---|---|---|
 | SRL-2018 | Workstation (disk+mem) | 10 | 10 (100%) | 7 | 0.0% | ✅ fixture |
-| SRL-2018-DC | Domain Controller | 12 | 12 (100%) | 3 | 0.0% | ✅ fixture |
+| SRL-2018-DC | Domain Controller | 12 | 12 (100%) | 11 | 0.0% | ✅ fixture |
 | SRL-2018-FILE | File Server | 9 | 7 (77.8%) | 6 | 0.0% | ✅ fixture |
 | SRL-2018-WKSTN | base-wkstn-01 (memory only) | 10 | 6 (60.0%) | 3 | 0.0% | ✅ fixture |
 | SRL-2018-RD01 | base-rd-01 (live, 2026-06-12) | 14 | 14 (100%) | — | 0.0% | live re-run |
 | SRL-2018-FILE (live) | File Server (mem-only, 06-13) | 15 | 3 (20.0%) | 0 | 0.0% | live re-run |
 | SRL-2018-WKSTN (live) | Workstation (mem-only, 06-13) | 12 | 8 (66.7%) | 0 | 0.0% | live re-run |
 | SRL-2018 (live) | Workstation (disk+mem, 06-13) | 14 | 14 (100%) | 0 | 0.0% | live re-run |
-| **Aggregate** | **4 computers, 8 investigation runs** | **96** | **74 (77.1%)** | **19** | **0.0%** | **41 reproducible** |
+| **Aggregate** | **4 computers, 8 investigation runs** | **96** | **74 (77.1%)** | **27** | **0.0%** | **41 reproducible** |
 
 Reproducible core: the four `✅ fixture` rows (41 claims) reproduce from a fresh clone via `bash verify.sh`, no raw evidence required. The four live re-runs add breadth (live SIFT OVA, real token capture) and are documented with sanitized audit samples in `results/`. Hallucination rate = CONTRADICTED / total = 0.0% on every dataset.
 
@@ -530,7 +536,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 | `record_timeline_event()` | — | Add event to investigation timeline |
 | `export_findings()` | — | ECS/OCSF-compatible export |
 | `generate_accuracy_report()` | — | CFA-Bench checkpoint scoring |
-| `search_knowledge()` | TF-IDF | Forensic RAG — 260 curated records |
+| `search_knowledge()` | TF-IDF | Forensic RAG — 259 curated records |
 | `get_knowledge_stats()` | — | RAG index statistics |
 
 ---
@@ -539,7 +545,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 672 passed
+# 683 passed
 ```
 
 ---
@@ -585,7 +591,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       672 tests
+├── tests/                       683 tests
 └── LICENSE                      MIT
 ```
 
