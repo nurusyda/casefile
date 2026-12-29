@@ -1,0 +1,68 @@
+{
+  "version": "1.0",
+  "description": "Open questions only, for a blind run. No names, addresses, indicators or expected answers. 'Nothing found' is a valid answer.",
+  "max_iterations": 25,
+  "completion_signal": "TASK_COMPLETE",
+  "tasks": [
+    {
+      "id": "B01",
+      "name": "host_role",
+      "description": "What role does this computer play?",
+      "failure_action": "Answer from tool output, or say what evidence is missing: What role does this computer play?"
+    },
+    {
+      "id": "B02",
+      "name": "initial_access",
+      "description": "How and when did an intruder first get in, if anyone did?",
+      "failure_action": "Answer from tool output, or say what evidence is missing: How and when did an intruder first get in, if anyone did?"
+    },
+    {
+      "id": "B03",
+      "name": "execution",
+      "description": "Which programs that do not belong here were run?",
+      "failure_action": "Answer from tool output, or say what evidence is missing: Which programs that do not belong here were run?"
+    },
+    {
+      "id": "B04",
+      "name": "persistence",
+      "description": "What would keep an intruder's access alive after a restart?",
+      "failure_action": "Answer from tool output, or say what evidence is missing: What would keep an intruder's access alive after a restart?"
+    },
+    {
+      "id": "B05",
+      "name": "credential_access",
+      "description": "Were any passwords, hashes or tickets taken?",
+      "failure_action": "Answer from tool output, or say what evidence is missing: Were any passwords, hashes or tickets taken?"
+    },
+    {
+      "id": "B06",
+      "name": "lateral_movement",
+      "description": "Did activity move to or from other computers?",
+      "failure_action": "Answer from tool output, or say what evidence is missing: Did activity move to or from other computers?"
+    },
+    {
+      "id": "B07",
+      "name": "anti_forensics",
+      "description": "Was anything deleted, cleared or back-dated?",
+      "failure_action": "Answer from tool output, or say what evidence is missing: Was anything deleted, cleared or back-dated?"
+    },
+    {
+      "id": "B08",
+      "name": "command_and_control",
+      "description": "Is there communication with a system that should not be contacted?",
+      "failure_action": "Answer from tool output, or say what evidence is missing: Is there communication with a system that should not be contacted?"
+    },
+    {
+      "id": "B09",
+      "name": "accounts",
+      "description": "Which accounts were misused?",
+      "failure_action": "Answer from tool output, or say what evidence is missing: Which accounts were misused?"
+    },
+    {
+      "id": "B10",
+      "name": "timeline",
+      "description": "In what order did these things happen, in UTC?",
+      "failure_action": "Answer from tool output, or say what evidence is missing: In what order did these things happen, in UTC?"
+    }
+  ]
+}

@@ -92,7 +92,7 @@ Every single finding in your output must carry one of three labels:
 
 | Label        | Meaning                                                          | Example                                      |
 |--------------|------------------------------------------------------------------|----------------------------------------------|
-| `CONFIRMED`  | Directly proven by artifact. Tool + field + value. No inference. | "STUN.exe present in Amcache (SHA1: abc...)" |
+| `CONFIRMED`  | Directly proven by artifact. Tool + field + value. No inference. | "example.exe present in Amcache (SHA1: abc...)" |
 | `INFERRED`   | Probable based on artifact pattern + forensic methodology.       | "Likely lateral movement based on net.exe with UNC path" |
 | `HYPOTHESIS` | Unconfirmed theory. Requires further investigation.              | "Attacker may have used scheduled task for persistence" |
 
@@ -146,7 +146,7 @@ else:
 
 **Example:**
 ```
-correlate_evidence("subject_srv.exe", ...) → verdict: "CONFIRMED_RUNNING"
+correlate_evidence("example.exe", ...) → verdict: "CONFIRMED_RUNNING"
 → record_finding(..., confidence="CONFIRMED")   ✅
 
 correlate_evidence("svchost.exe", ...)    → verdict: "INSTALLED_NEVER_RAN"
@@ -332,8 +332,8 @@ Evidence path restrictions are enforced via CLAUDE.md (prompt) and .claude/setti
 MFT, and memory to produce a deterministic verdict.
 
 **CRITICAL: case_dir must point to the directory containing the artifacts directly:**
-- ✅ `correlate_evidence('subject_srv.exe', '/home/sansproject/cases/SRL-2018/analysis')`
-- ❌ `correlate_evidence('subject_srv.exe', '/home/sansproject/cases/SRL-2018')`
+- ✅ `correlate_evidence('example.exe', '/home/sansproject/cases/SRL-2018/analysis')`
+- ❌ `correlate_evidence('example.exe', '/home/sansproject/cases/SRL-2018')`
 
 The tool looks for `{case_dir}/Amcache.hve`, `{case_dir}/Prefetch/`, `{case_dir}/MFT`.
 Memory source is included when `CASEFILE_MEMORY_IMAGE` is set (explicit
@@ -349,12 +349,12 @@ When calling `record_finding()`, each `evidence_quote` MUST include an `exact_va
 
 **WRONG** — composite summary string (will fail Tier 2 grounding):
 ```json
-"exact_value": "EID=7045 ServiceName=LARIAT executable=C:\\...\\prunsrv.exe StartType=auto start timestamp=2018-05-07T19:29:07Z"
+"exact_value": "EID=7045 ServiceName=ExampleService executable=C:\\...\\example.exe StartType=auto start timestamp=2020-01-01T19:29:07Z"
 ```
 
 **CORRECT** — single verbatim field value copied from the CSV cell:
 ```json
-"exact_value": "Name: LARIAT"
+"exact_value": "Name: ExampleService"
 ```
 
 Rules:
@@ -362,23 +362,27 @@ Rules:
 2. For EvtxECmd: use `PayloadData1`, `PayloadData2`, `TimeCreated`, or `MapDescription` field values verbatim.
 3. For AmcacheParser: use `Name`, `SHA1`, `FullPath`, or `FileKeyLastWriteTimestamp` field values verbatim.
    - WRONG: `"exact_value": "total_entries: 223, entries_capped: false"` — this is a tool summary, NOT a CSV cell
-   - WRONG: `"exact_value": "2046-01-12T06:37:24Z"` — ISO 8601 format, but CSV uses `2046-01-12 06:37:24` (space, no Z)
-   - CORRECT: `"exact_value": "csrss.exe"` (Name column)
-   - CORRECT: `"exact_value": "0300c7833bfba831b67f9291097655cb162263fd"` (SHA1 column)
-   - CORRECT: `"exact_value": "2046-01-12 06:37:24"` (FileKeyLastWriteTimestamp — copy exactly as shown in CSV)
+   - WRONG: `"exact_value": "2020-01-01T06:37:24Z"` — ISO 8601 format, but CSV uses `2020-01-01 06:37:24` (space, no Z)
+   - CORRECT: `"exact_value": "example.exe"` (Name column)
+   - CORRECT: `"exact_value": "da39a3ee5e6b4b0d3255bfef95601890afd80709"` (SHA1 column)
+   - CORRECT: `"exact_value": "2020-01-01 06:37:24"` (FileKeyLastWriteTimestamp — copy exactly as shown in CSV)
    - Tool summary fields like total_entries, entries_capped are NOT in the CSV — never use them as exact_value
 4. For RECmd: use `ValueName`, `ValueData`, or `LastWriteTimestamp` field values verbatim.
 5. For MFTECmd: use `FileName`, `Created0x10`, or `FullPath` field values verbatim.
 6. Do NOT construct composite strings. Do NOT paraphrase. Copy ONE cell value exactly.
 7. If you cannot find the exact cell value, omit `exact_value` entirely — do not invent it.
+8. When a claim links facts (a process name and its PID, a service and its path), use
+   `exact_values`, a list of two or more cells that are on the SAME CSV row:
+   `"exact_values": ["example.exe", "1234"]`. Each value is one cell, as in rule 1.
+   Do not quote the facts separately — each could be true while the link is false.
 
 Example for an EvtxECmd EID=7045 finding:
 ```json
 {
   "tool": "EvtxECmd",
   "invocation_id": "<uuid from audit log>",
-  "claim": "LARIAT service installed 2018-05-07",
-  "exact_value": "Name: LARIAT",
+  "claim": "ExampleService service installed 2020-01-01",
+  "exact_value": "Name: ExampleService",
   "confidence": "HIGH"
 }
 ```

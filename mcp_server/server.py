@@ -224,12 +224,12 @@ exact_value MUST be ONE verbatim cell value from the parser CSV
 output — not a composite "Field: Value" summary string. The grounding
 verifier searches CSV cells for an exact match.
 
-  CORRECT:   exact_value="9/5/2018 9:37:23 PM"
-  CORRECT:   exact_value="LARIAT"
-  CORRECT:   exact_value="172.16.5.21"
-  WRONG:     exact_value="PasswordLastSet: 9/5/2018 9:37:23 PM"
-  WRONG:     exact_value="ServiceName: LARIAT"
-  WRONG:     exact_value="Source IP: 172.16.5.21"
+  CORRECT:   exact_value="1/2/2020 3:04:05 PM"
+  CORRECT:   exact_value="ExampleService"
+  CORRECT:   exact_value="192.0.2.10"
+  WRONG:     exact_value="PasswordLastSet: 1/2/2020 3:04:05 PM"
+  WRONG:     exact_value="ServiceName: ExampleService"
+  WRONG:     exact_value="Source IP: 192.0.2.10"
 
 If a single CSV cell cannot support the claim, do not invent a composite
 string. Either find the supporting cell in a different CSV the tool

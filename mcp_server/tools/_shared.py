@@ -264,7 +264,7 @@ def _load_case_iocs() -> tuple[list[str], list[str]]:
       "suspicious_patterns" — substring patterns for registry value matching
     """
     case_dir = os.environ.get("CASEFILE_CASE_DIR", "")
-    if not case_dir:
+    if not case_dir or os.environ.get("CASEFILE_BLIND") == "1":
         return [], []
     prd = Path(case_dir) / "prd.json"
     if not prd.exists():

@@ -23,6 +23,10 @@ def test_output_over_128kb_is_summarised(tmp_path):
     claude = stub / "claude"
     claude.write_text(
         "#!/bin/sh\ncat >/dev/null\n"
+        # one unquoted INFERRED finding, so verification has something to pass
+        'mkdir -p "$CASEFILE_CASE_DIR/audit"\n'
+        'echo \'{"invocation_id":"i1","tool":"x"}\' > "$CASEFILE_CASE_DIR/audit/mcp.jsonl"\n'
+        'echo \'[{"id":"F-1","confidence":"INFERRED"}]\' > "$CASEFILE_CASE_DIR/findings.json"\n'
         "head -c 300000 /dev/zero | tr '\\0' x\n"
         "printf '\\nTASK_COMPLETE\\nconfirmed_findings: 7\\n'\n",
         encoding="utf-8",

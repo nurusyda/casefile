@@ -36,6 +36,16 @@ if "GROUNDING CORRECTION" not in prompt:
         "invocation_id": "inv_1", "tool": "Volatility3-windows.pslist",
         "csv_files": [str(case / "p.csv")]}) + "\n")
     finding(["madeup_a.exe", "8765"])          # real name, real PID, wrong pair
+elif os.environ["MODE"] == "downgrade":
+    record_finding("t", "o", "i", "INFERRED", "x", "x", supersedes="F-casefile-001")
+elif os.environ["MODE"] == "unquote":
+    record_finding("t", "o", "i", "CONFIRMED", "x", "x", supersedes="F-casefile-001",
+                   evidence_quotes=[{"tool": "parse_volatility_pslist", "claim": "a pslist ran",
+                                     "invocation_id": "inv_1"}])
+elif os.environ["MODE"] == "delete":
+    (case / "findings.json").unlink(missing_ok=True)
+elif os.environ["MODE"] == "empty":
+    (case / "findings.json").write_text("[]")
 elif os.environ["MODE"] == "fix":
     finding(["madeup_a.exe", "4321"], supersedes="F-casefile-001")
 elif os.environ["MODE"] == "ungrounded":
@@ -96,3 +106,35 @@ def test_unresolved_claims_fail_the_run(tmp_path, mode, left):
         assert _report(history, "correction_1_after")["ungrounded"] == 1
     assert run.returncode == 3, run.stdout[-3000:] + run.stderr[-3000:]
     assert _report(history, "correction_3_after")[left] == 1
+
+
+# ── Weakening and vanishing ─────────────────────────────────────────────────
+
+@pytest.mark.parametrize("mode, reason", [
+    ("downgrade", "confidence lowered CONFIRMED -> INFERRED"),
+    ("unquote", "quoted values reduced 2 -> 0"),
+])
+def test_weakening_a_claim_is_reported_not_called_success(tmp_path, mode, reason):
+    run, history = _run(tmp_path, mode)
+    assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-3000:]
+    assert "claims were WEAKENED rather than corrected" in run.stdout
+    assert "Grounding correction successful" not in run.stdout
+    result = json.loads((history / "comparison.json").read_text(encoding="utf-8"))
+    assert result["corrected"] == []
+    assert reason in result["weakened"][0]["reasons"]
+    report = history.parent.parent / "claim_accuracy_report.json"
+    assert json.loads(report.read_text(encoding="utf-8"))["weakened"] == result["weakened"]
+
+
+def test_a_real_correction_is_not_called_weakening(tmp_path):
+    run, history = _run(tmp_path, "fix")
+    result = json.loads((history / "comparison.json").read_text(encoding="utf-8"))
+    assert result == {"weakened": [], "corrected": ["F-casefile-001"]}
+
+
+@pytest.mark.parametrize("mode", ["delete", "empty"])
+def test_losing_the_findings_file_fails_the_run(tmp_path, mode):
+    run, history = _run(tmp_path, mode)
+    assert run.returncode == 3, run.stdout[-3000:] + run.stderr[-3000:]
+    result = json.loads((history / "comparison.json").read_text(encoding="utf-8"))
+    assert result["weakened"][0]["reasons"] == ["finding removed from findings.json"]

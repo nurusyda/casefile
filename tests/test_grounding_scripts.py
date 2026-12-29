@@ -342,21 +342,21 @@ VERIFY_SCRIPT = "scripts/grounding_verify.py"
 
 
 class TestGroundingVerifyNoFindingsFile:
-    def test_missing_findings_file_exits_0(self, tmp_path):
+    def test_missing_findings_file_fails(self, tmp_path):
         """No findings.json → script exits 0 (nothing to verify)."""
         env = _base_env(tmp_path)
         _install_mock_grounding(tmp_path, _MOCK_GROUNDING_CLEAN)
         result = _run_script(VERIFY_SCRIPT, env, tmp_path)
-        assert result.returncode == 0
-        assert "skipping" in (result.stdout + result.stderr).lower() or "No findings" in (result.stdout + result.stderr)
+        assert result.returncode == 2
+        assert "FATAL" in result.stdout
 
-    def test_empty_findings_list_exits_0(self, tmp_path):
+    def test_empty_findings_list_fails(self, tmp_path):
         """findings.json exists but is [] → exits 0."""
         env = _base_env(tmp_path)
         _install_mock_grounding(tmp_path, _MOCK_GROUNDING_CLEAN)
         _write_findings(env, [])
         result = _run_script(VERIFY_SCRIPT, env, tmp_path)
-        assert result.returncode == 0
+        assert result.returncode == 2
 
 
 class TestGroundingVerifyImportError:
@@ -482,12 +482,12 @@ RECHECK_SCRIPT = "scripts/grounding_recheck.py"
 
 
 class TestGroundingRecheckNoFindingsFile:
-    def test_missing_findings_file_exits_0(self, tmp_path):
+    def test_missing_findings_file_fails(self, tmp_path):
         """No findings.json → exit 0."""
         env = _base_env(tmp_path)
         _install_mock_grounding(tmp_path, _MOCK_GROUNDING_CLEAN)
         result = _run_script(RECHECK_SCRIPT, env, tmp_path)
-        assert result.returncode == 0
+        assert result.returncode == 2
 
 
 class TestGroundingRecheckImportError:

@@ -38,17 +38,35 @@ audit_log_path = os.environ.get("AUDIT_LOG", f"{case_dir}/audit/mcp.jsonl")
 findings_file = os.environ.get("FINDINGS_FILE", f"{case_dir}/findings.json")
 claim_report_path = os.environ.get("CLAIM_REPORT", f"{case_dir}/analysis/claim_accuracy_report.json")
 
-if not Path(findings_file).exists():
-    print(f"[grounding-recheck] No findings file at {findings_file}.", flush=True)
-    sys.exit(0)
+def _fail(problem: str) -> None:
+    """Emptying or deleting the findings must not count as fixing them."""
+    print(f"[grounding-recheck] FATAL: {problem}", flush=True)
+    Path(claim_report_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(claim_report_path, "w", encoding="utf-8") as fh:
+        json.dump({"error": problem, "all_passed": False, "total_claims": 0, "findings": []}, fh)
+    sys.exit(2)
 
-with open(findings_file, encoding="utf-8") as fh:
-    findings = json.load(fh)
+
+if not Path(findings_file).exists():
+    _fail(f"findings file is missing: {findings_file}")
+
+try:
+    with open(findings_file, encoding="utf-8") as fh:
+        findings = json.load(fh)
+except ValueError as exc:
+    _fail(f"findings file is not valid JSON: {exc}")
+
+if isinstance(findings, dict):
+    findings = findings.get("findings", [])
+if not findings:
+    _fail(f"findings file holds no findings: {findings_file}")
 
 results = []
 total_contradicted = 0
 total_ungrounded = 0
 findings, superseded = split_superseded(findings)
+if not findings:
+    _fail("every finding is marked superseded")
 
 for finding in findings:
     fid = finding.get("id") or finding.get("finding_id", "<unknown>")
