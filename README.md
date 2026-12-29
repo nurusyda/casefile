@@ -146,7 +146,9 @@ retroactively rewrite the record.
   second iteration on, `ralph.sh` also fed back task hints from the repository's
   `prd.json` (the live DC run of 2026-06-12 had a second iteration). Findings from those
   runs should not be read as independent discovery. The grounding figures still measure
-  only whether quoted values match tool output. `CLAUDE.md` still holds its examples.
+  only whether quoted values match tool output. Claude Code's saved memory for this project
+  also holds case findings, and the June runs may have read it; nothing in the repository
+  shows whether they did.
 
 - **HYPOTHESIS — the case clues may be dated 2023, not 2018.** Every in-repo timestamp
   (file-system metadata inside the disk/memory images, e.g. `2018-05-07T19:29:07Z` for
