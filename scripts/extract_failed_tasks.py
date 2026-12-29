@@ -18,7 +18,9 @@ import sys
 _project_root = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 prd_path = os.environ.get("PRD_FILE") or os.path.join(_project_root, "prd.json")
 _resolved_prd = os.path.realpath(prd_path)
-if not (_resolved_prd.startswith(_project_root + os.sep) or _resolved_prd == _project_root):
+_case_dir = os.environ.get("CASEFILE_CASE_DIR", "")
+_roots = [_project_root] + ([os.path.realpath(_case_dir)] if _case_dir else [])
+if not any(_resolved_prd == d or _resolved_prd.startswith(d + os.sep) for d in _roots):
     print(f"PRD_FILE outside project root: {prd_path!r}", file=sys.stderr)
     sys.exit(1)
 

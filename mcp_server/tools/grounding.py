@@ -459,8 +459,8 @@ def _verify_exact_value_in_csv(
 
     Reads each CSV with csv.reader and checks whether any cell's stripped
     value equals exact_value — prevents false grounding from partial or
-    path matches (e.g. "subject_srv.exe" must not match "subject_srv.exe.bak"
-    or "C:\\Temp\\subject_srv.exe").
+    path matches (e.g. "example.exe" must not match "example.exe.bak"
+    or "C:\\Temp\\example.exe").
 
     A list of two or more values must all be cells of one data row, each in its
     own cell; the header row does not count.
@@ -509,7 +509,7 @@ def _verify_exact_value_in_csv(
         if file_size > _MAX_CSV_BYTES:
             continue  # too large — skip
         # Exact field-level equality via csv.reader — prevents false grounding
-        # from substring matches (e.g. "subject_srv.exe" in "subject_srv.exe.bak").
+        # from substring matches (e.g. "example.exe" in "example.exe.bak").
         # Streams line-by-line — avoids loading full file twice.
         # Delimiter assumption: all CaseFile parsers produce comma-delimited CSV.
         # TSV/PSV output would cause whole-line single-field reads (false negatives).

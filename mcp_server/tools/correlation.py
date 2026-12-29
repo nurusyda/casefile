@@ -228,7 +228,7 @@ def _call_parse_amcache(
     """Call parse_amcache() and search entries for process_name (case-insensitive).
 
     Evidence file: {case_dir}/Amcache.hve
-    Match field:   entry["name"]  (e.g. "subject_srv.exe")
+    Match field:   entry["name"]  (e.g. "example.exe")
 
     Returns SourceResult — never raises.
     """
@@ -280,7 +280,7 @@ def _call_parse_prefetch(
     """Call parse_prefetch() and search entries for process_name (case-insensitive).
 
     Evidence directory: {case_dir}/Prefetch/
-    Match field:        entry["executable_name"]  (e.g. "SUBJECT_SRV.EXE")
+    Match field:        entry["executable_name"]  (e.g. "EXAMPLE.EXE")
 
     Returns SourceResult — never raises.
     """
@@ -578,7 +578,7 @@ def correlate_evidence(
     results, and produces a deterministic verdict.
 
     Args:
-        process_name: Executable name to correlate (e.g. "subject_srv.exe").
+        process_name: Executable name to correlate (e.g. "example.exe").
         case_dir: Path to the case directory.  Falls back to
                   CASEFILE_CASE_DIR env var.
 

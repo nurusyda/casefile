@@ -138,6 +138,16 @@ retroactively rewrite the record.
   file said they did not. The real fault was that citing them by their own tool name
   marked true values as contradicted; that is fixed.
 
+- **CONFIRMED — the June runs were not blind.** The agent's instructions contained some
+  case answers: examples in `ralph.sh`, the MCP server instructions, the correction
+  prompt and `CLAUDE.md` (among them `subject_srv.exe` with its PID, the LARIAT service,
+  an internal IP address and `STUN.exe`); a knowledge-base record describing the findings
+  on BASE-RD-01; and `prd.json`, which lists indicators and tasks naming them. From the
+  second iteration on, `ralph.sh` also fed back task hints from the repository's
+  `prd.json` (the live DC run of 2026-06-12 had a second iteration). Findings from those
+  runs should not be read as independent discovery. The grounding figures still measure
+  only whether quoted values match tool output. `CLAUDE.md` still holds its examples.
+
 - **HYPOTHESIS — the case clues may be dated 2023, not 2018.** Every in-repo timestamp
   (file-system metadata inside the disk/memory images, e.g. `2018-05-07T19:29:07Z` for
   the LARIAT service install) says 2018, and the case is named `SRL-2018` throughout
@@ -187,7 +197,7 @@ retroactively rewrite the record.
   DC case and 19 in total; they are now **11** and **27**. The verifier used to pass a
   claim when it could not read the CSV, and two DC CSVs had never been committed.
   `results/SRL-2018-DC_session19.json` still records 3, as it did at the time. Tests:
-  672, now **724**. Knowledge records: 260, now **259** (one case-specific record removed).
+  672, now **740**. Knowledge records: 260, now **259** (one case-specific record removed).
 
 ---
 
@@ -322,7 +332,16 @@ the audit log and parser CSVs. If any claim is CONTRADICTED or UNGROUNDED, a tar
 correction prompt is built and sent back to Claude Code (max 3 correction attempts). A
 corrected finding replaces the failed one (`supersedes`); the old one stays on file. The
 claim report and findings from before and after each attempt are kept under
-`analysis/grounding_history/`. The loop exits with an error if claims remain unresolved.
+`analysis/grounding_history/`. The loop exits with an error if claims remain unresolved or
+the findings file is missing or empty. A correction that passes only by weakening claims
+is reported as such.
+
+**Blind runs.** `CASEFILE_BLIND=1 bash ralph.sh <case_dir>` gives the agent
+`prd-blind.json` (open questions only) and starts it in a fresh folder, with saved memory,
+shell and web access off, reading of this repository denied, and no case indicators
+loaded. It refuses a case folder that already holds `iocs.md`, `CASE.md`, `prd.json`,
+findings or reports. It has been tested with a stand-in for Claude only; no blind
+investigation has been run. A model may also know a public case from its training.
 
 ### The Seven Laws
 
@@ -583,7 +602,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 724 passed
+# 740 tests
 ```
 
 ---
@@ -629,7 +648,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       724 tests
+├── tests/                       740 tests
 └── LICENSE                      MIT
 ```
 

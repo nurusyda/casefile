@@ -10,6 +10,7 @@ on every finding, writes analysis/claim_accuracy_report.json.
 
 Exit codes:
   0 — nothing CONTRADICTED or UNGROUNDED (ATTESTED_ONLY claims may remain)
+  A missing or empty findings file also exits 2.
   2 — one or more CONTRADICTED or UNGROUNDED claims detected (triggers correction loop)
 
 Environment variables (all required):
@@ -60,17 +61,29 @@ audit_log_path = _require_env("AUDIT_LOG", f"{case_dir}/audit/mcp.jsonl")
 findings_file = _require_env("FINDINGS_FILE", f"{case_dir}/findings.json")
 claim_report_path = _require_env("CLAIM_REPORT", f"{case_dir}/analysis/claim_accuracy_report.json")
 
+def _fail(problem: str) -> None:
+    """Nothing to verify is a failure: a run cannot pass by recording nothing."""
+    print(f"[grounding] FATAL: {problem}", flush=True)
+    Path(claim_report_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(claim_report_path, "w", encoding="utf-8") as fh:
+        json.dump({"error": problem, "all_passed": False, "total_claims": 0, "findings": []}, fh)
+    sys.exit(2)
+
+
 # Load findings
 if not Path(findings_file).exists():
-    print(f"[grounding] No findings file at {findings_file} — skipping.", flush=True)
-    sys.exit(0)
+    _fail(f"findings file is missing: {findings_file}")
 
-with open(findings_file, encoding="utf-8") as fh:
-    findings = json.load(fh)
+try:
+    with open(findings_file, encoding="utf-8") as fh:
+        findings = json.load(fh)
+except ValueError as exc:
+    _fail(f"findings file is not valid JSON: {exc}")
 
+if isinstance(findings, dict):
+    findings = findings.get("findings", [])
 if not findings:
-    print("[grounding] No findings to verify.", flush=True)
-    sys.exit(0)
+    _fail(f"findings file holds no findings: {findings_file}")
 
 # Get attested sources from audit log
 try:
@@ -88,6 +101,8 @@ total_ungrounded = 0
 attestation_warnings: list[str] = []
 
 findings, superseded = split_superseded(findings)
+if not findings:
+    _fail("every finding is marked superseded")
 
 for finding in findings:
     fid = finding.get("id") or finding.get("finding_id", "<unknown>")

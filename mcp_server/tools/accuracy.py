@@ -33,7 +33,7 @@ def generate_accuracy_report(
     Compare APPROVED CaseFile findings against a ground truth JSON file.
 
     Args:
-        case_id: Identifier for this case (e.g. 'CRIMSON_OSPREY').
+        case_id: Identifier for this case (e.g. 'CASE_001').
         ground_truth_file: Path to ground truth JSON file. Must contain
             a 'checkpoints' list, each with 'id', 'question', 'answer' (bool),
             and optionally 'ioc' and 'notes'.

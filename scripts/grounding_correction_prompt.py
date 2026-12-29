@@ -43,6 +43,14 @@ except (OSError, ValueError) as exc:
     )
     sys.exit(0)
 
+if report.get("error"):
+    print(
+        f"CORRECTION REQUIRED: {report['error']}. Record each finding again with "
+        "record_finding(), with evidence_quotes taken from tool output. "
+        "Re-output <promise>TASK_COMPLETE</promise> when done."
+    )
+    sys.exit(0)
+
 lines = [
     "GROUNDING CORRECTION REQUIRED:",
     f"Hallucination rate: {report.get('hallucination_rate', '?')}",
@@ -97,8 +105,8 @@ lines += [
     "     value from the parser CSV output — a single cell value, not a composite",
     "     summary string. For EvtxECmd: use PayloadData1/PayloadData2/TimeCreated.",
     "     For AmcacheParser: use Name/SHA1/FullPath field values verbatim.",
-    "     CORRECT: \"exact_value\": \"Name: LARIAT\"",
-    "     WRONG:   \"exact_value\": \"EID=7045 ServiceName=LARIAT executable=...\"",
+    "     CORRECT: \"exact_value\": \"Name: ExampleService\"",
+    "     WRONG:   \"exact_value\": \"EID=7045 ServiceName=ExampleService executable=...\"",
     "     Do NOT construct composite strings. Copy ONE CSV cell value exactly.",
     "  4. If the audit log does not contain a value that supports the claim,",
     "     record a replacement (with supersedes) without that claim, labelled",

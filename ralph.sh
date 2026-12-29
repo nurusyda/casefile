@@ -90,7 +90,7 @@ save_grounding_snapshot() {
 
 # ── Generate .mcp.json with correct CASEFILE_CASE_DIR (jq avoids shell injection) ──
 generate_mcp_json() {
-    jq -n         --arg case_dir "${CASEFILE_CASE_DIR}"         --arg examiner "${CASEFILE_EXAMINER:-casefile}"         --arg script_dir "${SCRIPT_DIR}"         '{
+    jq -n         --arg case_dir "${CASEFILE_CASE_DIR}"         --arg examiner "${CASEFILE_EXAMINER:-casefile}"         --arg script_dir "${SCRIPT_DIR}"         --arg blind "${CASEFILE_BLIND:-0}"         '{
             mcpServers: {
                 casefile: {
                     type: "stdio",
@@ -104,8 +104,44 @@ generate_mcp_json() {
                     }
                 }
             }
-        }' > "${SCRIPT_DIR}/.mcp.json" \
-    || { log "ERROR: Failed to write .mcp.json — check permissions on ${SCRIPT_DIR}"; exit 1; }
+        }
+        | if $blind == "1" then .mcpServers.casefile.env.CASEFILE_BLIND = "1" else . end' > "${MCP_CONFIG}" \
+    || { log "ERROR: Failed to write ${MCP_CONFIG}"; exit 1; }
+}
+
+# Start Claude from AGENT_DIR with the prompt on stdin.
+run_claude() {
+    printf '%s' "$1" | (cd "${AGENT_DIR}" && claude -p --mcp-config "${MCP_CONFIG}" "${CLAUDE_ARGS[@]}" 2>&1) || true
+}
+
+# A blind run gets a fresh folder holding only the rulebook, the open to-do list
+# and the settings, so no earlier findings or reports are within reach.
+setup_blind_run() {
+    local found name parent
+    for name in iocs.md CASE.md prd.json findings.json; do
+        [ ! -e "${CASE_DIR}/${name}" ] && [ ! -e "${CASEFILE_CASE_DIR}/${name}" ] \
+            || { log "ERROR: blind run refused, the case folder already has ${name}"; exit 1; }
+    done
+    found=$(find "${CASEFILE_CASE_DIR}" -maxdepth 3 \( -name 'ground_truth*' -o -path '*/reports/*' \) -print -quit)
+    [ -z "${found}" ] || { log "ERROR: blind run refused, the case folder already has ${found}"; exit 1; }
+    parent="${CASEFILE_CASE_DIR}"
+    while [ "${parent}" != "/" ]; do
+        [ ! -e "${parent}/CLAUDE.md" ] || { log "ERROR: blind run refused, Claude would load ${parent}/CLAUDE.md"; exit 1; }
+        parent=$(dirname "${parent}")
+    done
+
+    AGENT_DIR=$(mktemp -d "${CASEFILE_CASE_DIR}/agent_workspace-XXXX")
+    mkdir -p "${AGENT_DIR}/.claude" "${AGENT_DIR}/analysis" "${AGENT_DIR}/reports"
+    cp "${SCRIPT_DIR}/CLAUDE.md" "${SCRIPT_DIR}/prd-blind.json" "${AGENT_DIR}/"
+    jq --arg repo "Read(/${SCRIPT_DIR}/**)" --arg memory "Read(/${HOME}/.claude/projects/**)" \
+        '{permissions: (.permissions | .deny += [$repo, $memory])}' \
+        "${SCRIPT_DIR}/.claude/settings.json" > "${AGENT_DIR}/.claude/settings.json"
+    MCP_CONFIG="${AGENT_DIR}/.mcp.json"
+    PRD_FILE="${SCRIPT_DIR}/prd-blind.json"
+    CLAUDE_ARGS=(--strict-mcp-config --setting-sources project
+                 --disallowedTools "Bash,WebFetch,WebSearch,Task")
+    export CASEFILE_BLIND=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+    log "BLIND RUN: agent works in ${AGENT_DIR}"
 }
 PRD_FILE="${CASE_DIR}/prd.json"
 PROGRESS_FILE="${CASE_DIR}/analysis/progress.txt"
@@ -124,6 +160,16 @@ log() {
 }
 
 log "=== RALPH WIGGUM LOOP START ==="
+AGENT_DIR="${SCRIPT_DIR}"
+MCP_CONFIG="${SCRIPT_DIR}/.mcp.json"
+CLAUDE_ARGS=()
+if [ "${CASEFILE_BLIND:-0}" = "1" ]; then
+    setup_blind_run
+    MAX_ITER=$(python3 scripts/read_max_iter.py "$PRD_FILE" 2>/dev/null || echo 25)
+    PROMPT_INTRO="Read CLAUDE.md and prd-blind.json. This is a blind run: do not look for indicator files, earlier findings or earlier reports."
+else
+    PROMPT_INTRO="Read CLAUDE.md and prd.json. Read ${CASEFILE_CASE_DIR}/iocs.md if it exists — these are IOCs propagated from a prior host investigation, cross-reference all findings against them."
+fi
 log "Case dir: ${CASE_DIR}"
 log "Max iterations: ${MAX_ITER}"
 log "PRD file: ${PRD_FILE}"
@@ -140,7 +186,7 @@ while [ "${iteration}" -lt "${MAX_ITER}" ]; do
     # Build the prompt for this iteration
     if [ "${iteration}" -eq 1 ]; then
         PROMPT=$(cat <<PROMPT_EOF
-Read CLAUDE.md and prd.json. Read ${CASEFILE_CASE_DIR}/iocs.md if it exists — these are IOCs propagated from a prior host investigation, cross-reference all findings against them. Begin the investigation of the current case. Work through the OODA loop. Call MCP tools. Document all findings with CONFIRMED/INFERRED/HYPOTHESIS labels.
+${PROMPT_INTRO} Begin the investigation of the current case. Work through the OODA loop. Call MCP tools. Document all findings with CONFIRMED/INFERRED/HYPOTHESIS labels.
 
 EVIDENCE GROUNDING REQUIREMENT (mandatory — not optional):
 Every call to record_finding() MUST include evidence_quotes as a list of dicts.
@@ -165,8 +211,8 @@ Optional keys:
 
 Example (correct):
   evidence_quotes=[
-    {"tool": "parse_amcache", "claim": "subject_srv.exe present in Amcache", "invocation_id": "inv_abc123", "exact_value": "C:\\Windows\\Temp\\subject_srv.exe"},
-    {"tool": "parse_memory", "claim": "subject_srv.exe running in memory (PID 1096)", "invocation_id": "inv_def456", "exact_value": "1096"}
+    {"tool": "parse_amcache", "claim": "example.exe present in Amcache", "invocation_id": "inv_abc123", "exact_value": "C:\\\\Windows\\\\Temp\\\\example.exe"},
+    {"tool": "parse_memory", "claim": "example.exe running in memory (PID 1234)", "invocation_id": "inv_def456", "exact_values": ["example.exe", "1234"]}
   ]
 
 If you do not have an exact value from a tool output, do NOT invent one. Label the finding INFERRED and explain the reasoning in interpretation.
@@ -177,7 +223,11 @@ PROMPT_EOF
     else
         # Feed progress back to Claude with specific failures
         # shellcheck disable=SC2016  # Python heredoc single-quoted literals are intentional
-        FAILED_TASKS=$(python3 scripts/extract_failed_tasks.py)
+        if [ -f "${PRD_FILE}" ]; then
+            FAILED_TASKS=$(PRD_FILE="${PRD_FILE}" CASEFILE_CASE_DIR="${CASEFILE_CASE_DIR}" python3 scripts/extract_failed_tasks.py)
+        else
+            FAILED_TASKS="This case has no to-do list."
+        fi
         PROMPT="Iteration ${iteration}. Previous run incomplete. Review ./analysis/progress.txt for what was found. The following tasks need attention:\n\n${FAILED_TASKS}\n\nContinue the investigation. Fix the gaps. Re-output <promise>TASK_COMPLETE</promise> when all criteria are met."
     fi
 
@@ -185,7 +235,7 @@ PROMPT_EOF
     # Regenerate .mcp.json with current CASEFILE_CASE_DIR so MCP server inherits it
     generate_mcp_json
     log "Running Claude Code..."
-    CLAUDE_OUTPUT=$(printf '%s' "${PROMPT}" | claude -p --mcp-config "${SCRIPT_DIR}/.mcp.json" 2>&1) || true
+    CLAUDE_OUTPUT=$(run_claude "${PROMPT}")
     if [ "${#CLAUDE_OUTPUT}" -lt 100 ]; then
         log "Output too short (${#CLAUDE_OUTPUT} chars) — likely rate limit. Exiting."
         exit 1
@@ -315,7 +365,7 @@ PYEOF
                 fi
                 # Regenerate .mcp.json with current CASEFILE_CASE_DIR for correction run
                 generate_mcp_json
-                CLAUDE_OUTPUT=$(printf '%s' "${CORRECTION_PROMPT}" | claude -p --mcp-config "${SCRIPT_DIR}/.mcp.json" 2>&1) || true
+                CLAUDE_OUTPUT=$(run_claude "${CORRECTION_PROMPT}")
                 log "Correction ${CORRECTION_ITER} output length: ${#CLAUDE_OUTPUT} chars"
 
                 # Capture token usage for this correction iteration
@@ -336,6 +386,12 @@ PYEOF
                 save_grounding_snapshot "correction_${CORRECTION_ITER}_after"
             done
 
+            set +e
+            CLAIM_REPORT="${CASE_DIR}/analysis/claim_accuracy_report.json" PYTHONPATH="${SCRIPT_DIR}" \
+            python3 scripts/grounding_compare.py "${HISTORY_DIR}"
+            COMPARE_EXIT=$?
+            set -e
+
             if [ "${GROUNDING_EXIT}" -eq 1 ]; then
                 log "ERROR: grounding_recheck.py import failure (exit 1). Halting."
                 exit 1
@@ -347,6 +403,9 @@ PYEOF
                 # not succeeded, and a caller reading only the exit code must
                 # not be told otherwise. Findings are left on disk for review.
                 exit 3
+            elif [ "${COMPARE_EXIT}" -ne 0 ]; then
+                log "WARNING: the recheck passed, but claims were WEAKENED rather than corrected."
+                log "This is not a clean self-correction. See ${HISTORY_DIR}/comparison.json"
             else
                 log "Grounding correction successful after ${CORRECTION_ITER} iteration(s). ✓"
             fi

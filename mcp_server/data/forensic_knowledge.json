@@ -174,7 +174,7 @@
     "source": "mitre_attack",
     "technique_id": "T1036.004",
     "title": "Masquerade Task or Service",
-    "content": "Adversaries may attempt to manipulate the name of a task or service to make it appear legitimate. Common patterns: services named to resemble Windows services (svchost32, lsass64, msadvapi), display names copied from legitimate services, descriptions copied verbatim. Detection: Registry service entries where ImagePath points to user-writable directories, Amcache entries for service binaries outside expected paths.",
+    "content": "Adversaries may attempt to manipulate the name of a task or service to make it appear legitimate. Common patterns: services named to resemble Windows services (svchost32, lsass64), display names copied from legitimate services, descriptions copied verbatim. Detection: Registry service entries where ImagePath points to user-writable directories, Amcache entries for service binaries outside expected paths.",
     "tags": [
       "defense_evasion",
       "masquerading",
@@ -1400,7 +1400,7 @@
     "id": "CASEFILE-EVIDENCE-QUOTES",
     "source": "casefile_reference",
     "title": "CaseFile Evidence Quotes Schema",
-    "content": "Evidence quotes link findings to specific tool output. Required for CONFIRMED findings. Schema: {tool: str, invocation_id: str, field: str, exact_value: str, timestamp: ISO8601}. Rules: exact_value must be copied verbatim from tool output, not paraphrased. invocation_id must match an entry in audit/mcp.jsonl. field names the CSV column or JSON key the value came from. Tier 1 grounding verifies invocation_id exists in audit log. Tier 2 grounding verifies exact_value exists in csv_files output. Example: {tool: parse_amcache, invocation_id: inv_abc123, field: FullPath, exact_value: C:\\Windows\\Temp\\CSRSS.EXE, timestamp: 2018-03-22T10:22:14Z}",
+    "content": "Evidence quotes link findings to specific tool output. Required for CONFIRMED findings. Schema: {tool: str, invocation_id: str, field: str, exact_value: str, timestamp: ISO8601}. Rules: exact_value must be copied verbatim from tool output, not paraphrased. invocation_id must match an entry in audit/mcp.jsonl. field names the CSV column or JSON key the value came from. Tier 1 grounding verifies invocation_id exists in audit log. Tier 2 grounding verifies exact_value exists in csv_files output. Example: {tool: parse_amcache, invocation_id: inv_abc123, field: FullPath, exact_value: C:\\Windows\\Temp\\example.exe, timestamp: 2020-01-01T10:22:14Z}",
     "tags": [
       "casefile_reference",
       "evidence_quotes",
