@@ -19,12 +19,14 @@ Run on live machine:
 
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 
 import pytest
 
 from mcp_server.tools.grounding import (
+    build_claim_accuracy_report,
     BASELINE_ASSUMPTION_PATTERNS,
     ClaimVerification,
     GroundingError,
@@ -1435,3 +1437,104 @@ class TestResolveToolName:
     def test_unknown_name_passthrough(self):
         from mcp_server.tools.grounding import _resolve_tool_name
         assert _resolve_tool_name("some_unknown_tool") == "some_unknown_tool"
+
+
+# ---------------------------------------------------------------------------
+# A time alone is not proof
+# ---------------------------------------------------------------------------
+
+_TIMES = [
+    "2020-01-02 03:04:05",
+    "2020-01-02 03:04:05.1234567",
+    "2020-01-02T03:04:05.123456Z",
+    "2020-01-02 03:04:05.000000 UTC",
+    "2020-01-02T03:04:05+00:00",
+    "1/2/2020 3:04:05 PM",
+    "2020-01-02",
+    "03:04:05",
+    "Created: 2020-01-02 03:04:05",
+    "Created0x10: 1/2/2020 3:04:05 PM",
+    "2020-01-02 03:04:05, 2020-01-03 03:04:05",
+]
+_NOT_TIMES = [
+    "example.exe",
+    "192.0.2.10",
+    "192.0.2.10:445",
+    "10.0.19041.1",
+    "1234",
+    r"c:\example\2020-01-02\example.exe",
+    "example-2020-01-02.log",
+    "Started at 2020-01-02 03:04:05 by example",
+    "Name: ExampleService",
+]
+
+
+def _csv_claim(tmp_path, rows, confidence="CONFIRMED", **quoted):
+    """Verify one quote against a CSV holding *rows*; return the whole result."""
+    csv_path = tmp_path / "out.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["first", "second"])
+        writer.writerows(rows)
+    audit = _write_audit_log(tmp_path, [_audit_entry(csv_files=[str(csv_path)])])
+    quote = {**_quote(invocation_id="inv_001"), **quoted}
+    finding = _confirmed_finding(evidence_quotes=[quote])
+    finding["confidence"] = confidence
+    return verify_finding_claims(finding, audit)
+
+
+@pytest.mark.parametrize("value", _TIMES)
+def test_a_time_alone_is_not_grounded(tmp_path, value):
+    result = _csv_claim(tmp_path, [[value, "example.exe"]], exact_value=value)
+    assert result.claims[0].status == "ATTESTED_ONLY"
+    assert result.grounded == 0 and result.attested_only == 1
+    assert "only a time" in result.claims[0].note
+    assert build_claim_accuracy_report([result])["tier2_verified"] == 0
+
+
+@pytest.mark.parametrize("value", _NOT_TIMES)
+def test_other_values_are_still_grounded(tmp_path, value):
+    result = _csv_claim(tmp_path, [[value, "x"]], exact_value=value)
+    assert result.claims[0].status == "GROUNDED"
+
+
+def test_a_time_with_another_value_from_its_row_is_grounded(tmp_path):
+    result = _csv_claim(tmp_path, [["2020-01-02 03:04:05", "example.exe"]],
+                        exact_values=["2020-01-02 03:04:05", "example.exe"])
+    assert result.claims[0].status == "GROUNDED"
+
+
+def test_two_times_from_one_row_are_still_only_times(tmp_path):
+    pair = ["2020-01-02 03:04:05", "2020-01-03 03:04:05"]
+    result = _csv_claim(tmp_path, [pair], exact_values=pair)
+    assert result.claims[0].status == "ATTESTED_ONLY"
+
+
+@pytest.mark.parametrize("quoted", [
+    {"exact_value": "2020-09-09 09:09:09"},
+    {"exact_values": ["2020-01-02 03:04:05", "other.exe"]},   # each real, different rows
+])
+def test_a_wrong_time_is_still_contradicted(tmp_path, quoted):
+    rows = [["2020-01-02 03:04:05", "example.exe"], ["2020-05-05 05:05:05", "other.exe"]]
+    assert _csv_claim(tmp_path, rows, **quoted).claims[0].status == "CONTRADICTED"
+
+
+@pytest.mark.parametrize("confidence, value, unproven", [
+    ("CONFIRMED", "2020-01-02 03:04:05", True),
+    ("CONFIRMED", "example.exe", False),
+    ("INFERRED", "2020-01-02 03:04:05", False),
+])
+def test_confirmed_with_nothing_grounded_is_counted_apart(tmp_path, confidence, value, unproven):
+    result = _csv_claim(tmp_path, [["2020-01-02 03:04:05", "example.exe"]],
+                        confidence=confidence, exact_value=value)
+    assert result.confirmed_without_grounded is unproven
+    report = build_claim_accuracy_report([result])
+    assert report["confirmed_without_grounded"] == int(unproven)
+    assert report["confirmed_without_grounded_ids"] == ([result.finding_id] if unproven else [])
+    assert report["total_claims"] == 1      # not added to the claim totals
+
+
+def test_confirmed_with_no_quotes_is_counted(tmp_path):
+    audit = _write_audit_log(tmp_path, [_audit_entry()])
+    result = verify_finding_claims(_confirmed_finding(), audit)
+    assert result.confirmed_without_grounded

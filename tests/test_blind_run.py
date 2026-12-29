@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,12 @@ args = sys.argv[1:]
 transcripts = Path(os.environ["HOME"]) / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
 transcripts.mkdir(parents=True, exist_ok=True)
 (transcripts / f"{n}.jsonl").write_text(json.dumps({"message": {"id": f"m{n}", "model": "claude-test-9"}}))
+if n and os.environ.get("RECORD_UNPROVEN"):   # a CONFIRMED finding that quotes no value
+    case = Path(os.environ["CASEFILE_CASE_ROOT"])
+    (case / "audit").mkdir(exist_ok=True)
+    (case / "audit" / "mcp.jsonl").write_text(json.dumps({"invocation_id": "i1", "tool": "pyscca"}))
+    (case / "findings.json").write_text(json.dumps([{"id": "F-unproven-1", "confidence": "CONFIRMED",
+        "evidence_quotes": [{"tool": "pyscca", "claim": "ran", "invocation_id": "i1"}]}]))
 print("x" * 200)
 if n and not os.environ.get("NEVER_FINISH"):                       # first reply is unfinished, to draw out the retry prompt
     print("TASK_COMPLETE")  # no findings recorded, to draw out the correction prompt
@@ -137,6 +144,90 @@ def test_blind_agent_is_kept_away_from_the_repository(blind):
     assert "--strict-mcp-config" in args
     assert first["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
     assert first["mcp"]["mcpServers"]["casefile"]["env"]["CASEFILE_BLIND"] == "1"
+
+
+@needs_jq
+def test_no_claude_md_is_loaded_in_a_blind_run(blind):
+    """Claude Code loads none; the run's own rulebook arrives as a system prompt."""
+    _, _, calls = blind
+    rulebook = calls[0]["files"]["CLAUDE.md"].rstrip("\n")
+    for call in calls:                      # first, retry and corrections alike
+        assert call["env"]["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1"
+        assert args_of(call)["--append-system-prompt"].endswith(rulebook)
+    assert _leaks({"system prompt": args_of(calls[0])["--append-system-prompt"]}) == []
+
+
+@needs_jq
+def test_a_normal_run_still_loads_claude_md(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_DISABLE_CLAUDE_MDS", raising=False)
+    _, _, calls = _ralph(tmp_path, extra_env={"CASEFILE_BLIND": "0", "CASEFILE_MAX_ITER": "1"})
+    assert calls and "CLAUDE_CODE_DISABLE_CLAUDE_MDS" not in calls[0]["env"]
+    assert "--append-system-prompt" not in calls[0]["args"]
+
+
+@needs_jq
+@pytest.mark.skipif(os.environ.get("CASEFILE_LIVE_CLAUDE") != "1",
+                    reason="set CASEFILE_LIVE_CLAUDE=1 to check real Claude Code (uses the account)")
+def test_real_claude_code_loads_no_claude_md_in_a_blind_run(blind):
+    """Start real Claude Code with ralph.sh's flags under planted instruction files.
+
+    The load hook reports every file Claude Code reads.  The planted folder sits
+    inside the repository, so under a home folder ~/.claude/CLAUDE.md is also a
+    parent's file, as it is for a real case.  One tiny prompt per arm.
+    """
+    call = blind[2][0]
+    flags = list(call["args"])
+    at = flags.index("--mcp-config")
+    del flags[at:at + 2]
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".live-") as base:
+        base = Path(base)
+        work, log = base / "work", base / "loaded.jsonl"
+        planted = [base / "CLAUDE.md", base / ".claude" / "CLAUDE.md",
+                   base / ".claude" / "rules" / "planted.md", work / "CLAUDE.md"]
+        for path in planted:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("Planted instructions.\n", encoding="utf-8")
+        settings = json.loads(call["files"][".claude/settings.json"])
+        settings["hooks"] = {"InstructionsLoaded": [{"hooks": [
+            {"type": "command", "command": f"cat >> '{log}'; echo >> '{log}'"}]}]}
+        (work / ".claude").mkdir()
+        (work / ".claude" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        flags[flags.index("--settings") + 1] = str(work / ".claude" / "settings.json")
+
+        def loaded(env):
+            log.unlink(missing_ok=True)
+            run = subprocess.run(["claude", "-p", "--model", "haiku", *flags], input="Reply: ok",
+                                 cwd=work, env=env, capture_output=True, text=True, timeout=180)
+            assert run.returncode == 0, run.stdout + run.stderr
+            lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+            return {json.loads(line)["file_path"] for line in lines if line.strip()}
+
+        blind_env = {**os.environ, **call["env"]}
+        blind_env.pop("CASEFILE_CASE_ROOT", None)
+        # Control: without the switch the hook must report the planted files,
+        # or an empty list from the blind arm would prove nothing.
+        control = {k: v for k, v in blind_env.items() if k != "CLAUDE_CODE_DISABLE_CLAUDE_MDS"}
+        assert {str(p) for p in planted} <= loaded(control)
+        assert loaded(blind_env) == set()
+
+
+@needs_jq
+def test_a_confirmed_finding_with_nothing_grounded_is_warned_about(tmp_path):
+    _, run, _ = _ralph(tmp_path, extra_env={"RECORD_UNPROVEN": "1"})
+    warning = "WARNING: labelled CONFIRMED with no grounded claim: F-unproven-1"
+    assert warning in run.stdout, run.stdout[-3000:]
+    assert warning in (tmp_path / "case" / "analysis" / "ralph.log").read_text(encoding="utf-8")
+    assert "finding(s) labelled CONFIRMED have no grounded claim: F-unproven-1" in run.stdout
+
+
+def test_the_agent_is_told_what_to_quote_and_record():
+    from mcp_server import server
+    script = (ROOT / "ralph.sh").read_text(encoding="utf-8")
+    for text in (script, server.mcp.instructions):
+        words = " ".join(text.split())
+        assert "Quote values for correlate_evidence too" in words
+        assert "for every suspicious thing you notice" in words
+        assert "only values are dates or times is NOT counted as grounded" in words
 
 
 def test_tool_descriptions_and_knowledge_are_free_of_answers():

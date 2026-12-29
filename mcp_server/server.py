@@ -224,7 +224,7 @@ exact_value MUST be ONE verbatim cell value from the parser CSV
 output — not a composite "Field: Value" summary string. The grounding
 verifier searches CSV cells for an exact match.
 
-  CORRECT:   exact_value="1/2/2020 3:04:05 PM"
+  CORRECT:   exact_values=["1/2/2020 3:04:05 PM", "ExampleService"]  (one row)
   CORRECT:   exact_value="ExampleService"
   CORRECT:   exact_value="192.0.2.10"
   WRONG:     exact_value="PasswordLastSet: 1/2/2020 3:04:05 PM"
@@ -235,6 +235,20 @@ If a single CSV cell cannot support the claim, do not invent a composite
 string. Either find the supporting cell in a different CSV the tool
 produced, or remove the claim and re-label the finding as INFERRED
 with reasoning in the interpretation field.
+
+A quote whose only values are dates or times is NOT counted as grounded. Add
+another value from the same CSV row, using exact_values.
+
+Quote values for correlate_evidence too, or the quote is not checked: give
+exact_values with the verdict and at least one value a source returned in the
+result, such as memory.pid, prefetch.source_file or mft.full_path. Quote only
+what a source returned, not the name you asked about.
+
+RECORDING:
+Call record_finding() for every suspicious thing you notice, including things
+you cannot yet explain or prove (label those INFERRED or HYPOTHESIS). Something
+that appears only in your messages, notes or report is not a finding.
+A CONFIRMED finding needs at least one quote that is grounded.
 """,
 )
 

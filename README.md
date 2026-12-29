@@ -155,7 +155,8 @@ retroactively rewrite the record.
   written without `.csv` and then not found; this was not the "hive version" problem
   described elsewhere in this file. The registry parser read only user accounts, because
   the hive log files were not extracted. Log-cleared events (1102, 104) were not in the
-  default event list. All are fixed, and no investigation has been run since.
+  default event list. All are fixed. The one investigation run since is the
+  [blind run](#blind-run-result); it is not part of the figures below.
 
 - **HYPOTHESIS — the case clues may be dated 2023, not 2018.** Every in-repo timestamp
   (file-system metadata inside the disk/memory images, e.g. `2018-05-07T19:29:07Z` for
@@ -206,7 +207,38 @@ retroactively rewrite the record.
   DC case and 19 in total; they are now **11** and **27**. The verifier used to pass a
   claim when it could not read the CSV, and two DC CSVs had never been committed.
   `results/SRL-2018-DC_session19.json` still records 3, as it did at the time. Tests:
-  672, now **751**. Knowledge records: 260, now **259** (one case-specific record removed).
+  672, now **787**. Knowledge records: 260, now **259** (one case-specific record removed).
+
+---
+
+## Blind run result
+
+One blind investigation has been run, on 29 December 2026 (commit `d7d1dc0`,
+`claude-sonnet-5-6`, one iteration). Its findings were scored against a key written before
+the run, under the key's strict rule: an item counts only if a recorded finding states it
+**and** quotes tool output showing it.
+
+| Core items | Count |
+|---|---|
+| Found | **1 of 5** |
+| Unclear: stated, but the quotes show only part of it (not counted) | 3 |
+| Missed | 1 |
+
+The bar agreed before the run was 4 of 5 with nothing wrong. **It was not met.** The run
+asserted none of the claims the key lists as wrong.
+
+Its findings also had:
+
+- **A mistake.** One finding traced a group of related events to a single source computer.
+  One of them came from a different computer, which no finding reported.
+- **An overstatement.** One finding said a file had been downloaded. The evidence only
+  shows that its path was seen.
+
+That run was also not fully isolated: Claude Code loaded the global `~/.claude/CLAUDE.md`,
+which mentions the training course. Blind mode now loads no `CLAUDE.md` at all. No run has
+been made since these fixes, so their effect on the score is unknown.
+
+The scoring key, its answers and the run's findings are not in this repository.
 
 ---
 
@@ -243,8 +275,9 @@ three DC live claims that stay grounded are judged from the saved claim text.
 
 Reproducible core: the four `✅ fixture` rows (41 claims: 27 grounded, 8 attested only, 6 ungrounded) reproduce from a fresh clone via `bash verify.sh`, no raw evidence required. The five live re-runs add breadth (live SIFT OVA, real token capture) and are saved in `results/`. Hallucination rate = CONTRADICTED / total = 0.0% on every dataset. An attested-only value was never compared, so it could not have been contradicted.
 
-- **Grounded claim**: invocation ID found in audit log, and the quoted value found in the tool's CSV output, or, with no quoted value, an audit field check that records the very result the claim states
+- **Grounded claim**: invocation ID found in audit log, and the quoted value found in the tool's CSV output, or, with no quoted value, an audit field check that records the very result the claim states. A quote whose only values are dates or times is attested only: it needs another value from the same row. No saved figure changes under this rule
 - **Attested only**: the tool call is in the audit log, but nothing checked what the claim says. It does not trigger the correction loop
+- **CONFIRMED with nothing grounded**: the claim report counts these findings apart (`confirmed_without_grounded`), and `ralph.sh` warns about each one
 - **Tier 2 verified**: claim passed CSV cell-value verification (only applicable to tools that produce CSV output — Amcache, Registry, Event Logs, MFT, Hayabusa)
 - **Hallucination rate**: `CONTRADICTED / total_claims`. A CONTRADICTED claim means the cited value was not found in tool output — the AI fabricated it.
 - **Ungrounded claims** (SRL-2018-FILE: 2, SRL-2018-WKSTN: 4, live DC: 5, live FILE: 12, live WKSTN: 2): audit field missing from audit entry — traceability gap, not fabrication
@@ -348,10 +381,13 @@ is reported as such.
 **Blind runs.** `CASEFILE_BLIND=1 bash ralph.sh <case_dir>` gives the agent
 `prd-blind.json` (open questions only) and starts it in a fresh folder, with saved memory,
 shell and web access off, reading of this repository denied, and no case indicators
-loaded. It refuses a case folder that already holds `iocs.md`, `CASE.md`, `prd.json`,
+loaded. Claude Code is told to load no `CLAUDE.md` from any folder, because it otherwise
+reads those of every parent folder, including `~/.claude/CLAUDE.md`; the run's rulebook is
+passed as a system prompt instead. `CASEFILE_LIVE_CLAUDE=1 pytest tests/test_blind_run.py`
+checks this against real Claude Code. It refuses a case folder that already holds `iocs.md`, `CASE.md`, `prd.json`,
 findings or reports. `CASEFILE_MAX_ITER` limits the loop for one run, and each run writes
-`analysis/run_manifest_*.json` with the commit, settings and model names used. Setup has
-been checked with real Claude; no blind investigation has been run. A model may also know a public case from its training.
+`analysis/run_manifest_*.json` with the commit, settings and model names used. See
+[Blind run result](#blind-run-result). A model may also know a public case from its training.
 
 ### The Seven Laws
 
@@ -556,7 +592,8 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
   for those tools.
 - **A value match is not a meaning match** — a single `exact_value` may sit anywhere in the
   tool's CSV. `exact_values` requires linked facts to share one row, but only when the
-  agent uses it.
+  agent uses it. A time needs a second value from its row, but nothing checks that it is
+  the right one.
 - **Single examiner only** — no multi-examiner export/merge workflow.
 - **No case management UI** — all interaction is CLI + Claude Code terminal.
 - **Not tested on a clean SIFT OVA from scratch** — `setup-sift.sh` has been
@@ -609,7 +646,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 751 tests
+# 787 tests (1 starts real Claude Code and is skipped by default)
 ```
 
 ---
@@ -655,7 +692,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       751 tests
+├── tests/                       787 tests
 └── LICENSE                      MIT
 ```
 

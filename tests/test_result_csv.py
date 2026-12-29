@@ -186,3 +186,24 @@ def test_saved_memory_results_never_show_another_image_path(case, monkeypatch):
     assert cached["cached"] is True and cached["image_path"] == str(moved)
     monkeypatch.setenv("CASEFILE_BLIND", "1")
     assert parse_memory(str(moved), "windows.pslist")["cached"] is False
+
+
+@pytest.mark.parametrize("found, values", [
+    ({"memory": {"pid": "4321", "image_filename": "madeup_svc.exe"}},
+     ["MEMORY_ONLY", "4321"]),
+    ({"mft": {"full_path": r".\madeup\madeup_svc.exe"}},
+     ["INSTALLED_NEVER_RAN", r".\madeup\madeup_svc.exe"]),
+    ({}, ["NOT_FOUND"]),
+])
+def test_correlation_can_be_quoted_as_the_instructions_say(case, monkeypatch, found, values):
+    """The verdict plus a value a source returned is checkable and grounds."""
+    _stub_sources(monkeypatch, **found)
+    result = correlate_evidence("madeup_svc.exe", str(case))
+    assert result["verdict"] == values[0]
+    quoted = {"exact_values": values} if len(values) > 1 else {"exact_value": values[0]}
+    finding = {"id": "F-1", "confidence": "CONFIRMED", "evidence_quotes": [{
+        "tool": "correlate_evidence", "claim": "verdict", "invocation_id": result["invocation_id"],
+        **quoted}]}
+    checked = verify_finding_claims(finding, str(case / "audit.jsonl"))
+    assert checked.claims[0].status == "GROUNDED"
+    assert not checked.confirmed_without_grounded

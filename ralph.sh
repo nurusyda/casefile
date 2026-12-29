@@ -89,6 +89,14 @@ save_grounding_snapshot() {
     if [ -f "${findings}" ]; then cp "${findings}" "${HISTORY_DIR}/${label}_findings.json"; fi
 }
 
+# A CONFIRMED label with nothing checked behind it must be seen by the examiner.
+warn_unproven() {
+    local ids
+    ids=$(jq -r '.confirmed_without_grounded_ids // [] | join(", ")' \
+        "${CASE_DIR}/analysis/claim_accuracy_report.json" 2>/dev/null) || return 0
+    [ -z "${ids}" ] || log "WARNING: labelled CONFIRMED with no grounded claim: ${ids}"
+}
+
 # ── Generate .mcp.json with correct CASEFILE_CASE_DIR (jq avoids shell injection) ──
 generate_mcp_json() {
     jq -n         --arg case_dir "${CASEFILE_CASE_DIR}"         --arg examiner "${CASEFILE_EXAMINER:-casefile}"         --arg script_dir "${SCRIPT_DIR}"         --arg blind "${CASEFILE_BLIND:-0}"         '{
@@ -153,15 +161,23 @@ setup_blind_run() {
         "${SCRIPT_DIR}/.claude/settings.json" > "${AGENT_DIR}/.claude/settings.json"
     MCP_CONFIG="${AGENT_DIR}/.mcp.json"
     PRD_FILE="${SCRIPT_DIR}/prd-blind.json"
+    # Claude Code also loads CLAUDE.md from every parent of its working folder.
+    # ~/.claude/CLAUDE.md is one of those for any case under the home folder, and
+    # --setting-sources does not stop it.  So load none, and pass the run's own
+    # rulebook as a system prompt instead.
     # A new folder is not "trusted", so allow rules in its .claude/ are ignored
     # unless passed with --settings.  --tools leaves only what the run needs:
     # no shell, web, sub-agents, scheduling or messaging other sessions.
     # dontAsk refuses whatever is not allowed above; "auto" would approve reads.
     CLAUDE_ARGS=(--strict-mcp-config --setting-sources project --permission-mode dontAsk
                  --settings "${AGENT_DIR}/.claude/settings.json"
-                 --tools "Read,Glob,Grep,Write,Edit,ToolSearch")
+                 --tools "Read,Glob,Grep,Write,Edit,ToolSearch"
+                 --append-system-prompt "The case rulebook (CLAUDE.md) follows.
+
+$(cat "${AGENT_DIR}/CLAUDE.md")")
     # Confines every parser to this case folder.
     export CASEFILE_BLIND=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CASEFILE_CASE_ROOT="${CASEFILE_CASE_DIR}"
+    export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
     log "BLIND RUN: agent works in ${AGENT_DIR}"
 }
 PRD_FILE="${CASE_DIR}/prd.json"
@@ -238,10 +254,25 @@ Optional keys:
   exact_values : list of 2+ values that are on one CSV row; use it when the claim
                  links facts, such as a process name and its PID
 
+A quote whose only values are dates or times is NOT counted as grounded: a time
+does not show what happened. Add another value from the same CSV row, using
+exact_values.
+
+Quote values for correlate_evidence too, or the quote is not checked. Use
+exact_values with the verdict and at least one value that a source returned in
+the result, such as memory.pid, prefetch.source_file or mft.full_path. Quote only
+what a source returned, not the name you asked about.
+
+RECORD EVERYTHING SUSPICIOUS (mandatory):
+Call record_finding() for every suspicious thing you notice, including things you
+cannot yet explain or prove (label those INFERRED or HYPOTHESIS). Something that
+appears only in your messages, notes or report is not a finding.
+
 Example (correct):
   evidence_quotes=[
     {"tool": "parse_amcache", "claim": "example.exe present in Amcache", "invocation_id": "inv_abc123", "exact_value": "C:\\\\Windows\\\\Temp\\\\example.exe"},
-    {"tool": "parse_memory", "claim": "example.exe running in memory (PID 1234)", "invocation_id": "inv_def456", "exact_values": ["example.exe", "1234"]}
+    {"tool": "parse_memory", "claim": "example.exe running in memory (PID 1234)", "invocation_id": "inv_def456", "exact_values": ["example.exe", "1234"]},
+    {"tool": "correlate_evidence", "claim": "example.exe running, PID 1234", "invocation_id": "correlation_abc789", "exact_values": ["CONFIRMED_RUNNING", "1234"]}
   ]
 
 If you do not have an exact value from a tool output, do NOT invent one. Label the finding INFERRED and explain the reasoning in interpretation.
@@ -429,6 +460,7 @@ PYEOF
             elif [ "${GROUNDING_EXIT}" -eq 2 ]; then
                 log "FAILURE: unresolved claims remain after 3 correction iterations."
                 log "Human review required. Findings are NOT certified."
+                warn_unproven
                 log "=== GROUNDING VERIFICATION INCOMPLETE ==="
                 # Exit non-zero: a run that could not ground its own claims has
                 # not succeeded, and a caller reading only the exit code must
@@ -442,6 +474,7 @@ PYEOF
             fi
         fi
 
+        warn_unproven
         log "=== GROUNDING VERIFICATION COMPLETE ==="
         exit 0
     fi
@@ -486,6 +519,7 @@ CASE_DIR="${CASE_DIR}" AUDIT_LOG="${CASEFILE_CASE_DIR}/audit/mcp.jsonl" \
     FINDINGS_FILE="${CASEFILE_CASE_DIR}/findings.json" \
     CLAIM_REPORT="${CASE_DIR}/analysis/claim_accuracy_report.json" \
     PYTHONPATH="${SCRIPT_DIR}" python3 "${SCRIPT_DIR}/scripts/grounding_verify.py" || true
+warn_unproven
 log "Last output tail:"
 echo "${last_output}" | tail -20 | tee -a "${LOG_FILE}"
 log "Check ${PROGRESS_FILE} for accumulated findings."
