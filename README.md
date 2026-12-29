@@ -129,10 +129,14 @@ retroactively rewrite the record.
 - **CONFIRMED — the live DC self-correction was never verified.** "Development Honesty"
   above says the agent corrected its attestations on the 2026-06-12 run, traceable in
   `results/SRL-2018-DC_audit_sample.jsonl`. That file does not contain the mismatched
-  field. The correction loop's recheck passed, but it only fails on CONTRADICTED claims,
+  field. The correction loop's recheck passed, but at the time it only failed on CONTRADICTED claims,
   so it does not show that the 5 ungrounded claims were resolved, and no corrected
   report from that run is saved. `results/SRL-2018-DC_session19.json` is an earlier run
   (2026-06-06) and records neither that correction nor the later alias-name fix.
+
+- **CONFIRMED — the `parse_volatility_*` tools did write CSVs.** An earlier edit of this
+  file said they did not. The real fault was that citing them by their own tool name
+  marked true values as contradicted; that is fixed.
 
 - **HYPOTHESIS — the case clues may be dated 2023, not 2018.** Every in-repo timestamp
   (file-system metadata inside the disk/memory images, e.g. `2018-05-07T19:29:07Z` for
@@ -183,7 +187,7 @@ retroactively rewrite the record.
   DC case and 19 in total; they are now **11** and **27**. The verifier used to pass a
   claim when it could not read the CSV, and two DC CSVs had never been committed.
   `results/SRL-2018-DC_session19.json` still records 3, as it did at the time. Tests:
-  672, now **709**. Knowledge records: 260, now **259** (one case-specific record removed).
+  672, now **724**. Knowledge records: 260, now **259** (one case-specific record removed).
 
 ---
 
@@ -209,8 +213,8 @@ Evidence types covered. Three disk + memory pairs (workstation BASE-RD-01, domai
 ¹ These files show the first pass, before correction. The DC file was saved before its 5
 ungrounded claims were corrected: they quote `total_records`, a field the audit log calls
 `parsed_record_count`. The commit that added the FILE and WKSTN files (`07022bc`) reports
-that their ungrounded claims were corrected afterwards, using the same recheck, which only
-fails on CONTRADICTED claims. No corrected report from these
+that their ungrounded claims were corrected afterwards, using the same recheck, which at the
+time only failed on CONTRADICTED claims. No corrected report from these
 three live runs is saved in the repository.
 
 The fixture rows are what `verify.sh` produces today. The live rows are recounted from
@@ -314,9 +318,11 @@ CaseFile's measured hallucination rate: **0.0%** — 0 contradicted across the 4
 Each iteration: Claude reads the investigation tasks from `prd.json`, calls MCP forensic
 tools, writes DRAFT findings with evidence quotes, and emits a `<promise>TASK_COMPLETE</promise>`
 block when finished. On completion, `grounding_verify.py` checks every claim against
-the audit log and parser CSVs. If any claim is CONTRADICTED, a targeted correction
-prompt is built and sent back to Claude Code (max 3 correction attempts). The loop
-exits when all claims are GROUNDED or the correction budget is exhausted.
+the audit log and parser CSVs. If any claim is CONTRADICTED or UNGROUNDED, a targeted
+correction prompt is built and sent back to Claude Code (max 3 correction attempts). A
+corrected finding replaces the failed one (`supersedes`); the old one stays on file. The
+claim report and findings from before and after each attempt are kept under
+`analysis/grounding_history/`. The loop exits with an error if claims remain unresolved.
 
 ### The Seven Laws
 
@@ -337,7 +343,7 @@ opens the actual CSV output files produced by the parser and verifies that the
 data (Tier 2). This catches the "correct tool, wrong value" failure mode — e.g.,
 citing a SHA1 hash that does not exist in the Amcache CSV. Tier 2 fires for all
 tools that produce CSV output (Amcache, Registry, Event Logs, MFT, Hayabusa);
-`parse_memory` and `correlate_evidence` save their results as CSV too; the dedicated `parse_volatility_*` tools do not. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+`parse_memory`, `correlate_evidence` and the `parse_volatility_*` tools list a CSV too. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 for the full design.
 
 **Token usage.** Per-iteration token counts and `total_cost_usd` from Claude Code are
@@ -517,10 +523,11 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
   Windows XP Event Log files (.evt) cannot be parsed.
 - **No OpenSearch indexing** — findings live in `findings.json` with no full-text
   search or dashboard integration. Cross-case correlation requires manual grep or jq.
-- **Tier 2 coverage gap** — the dedicated `parse_volatility_*` tools write no CSV, and
-  runs saved before memory and correlation CSVs existed have none for those tools.
-- **A value match is not a meaning match** — Tier 2 confirms that a quoted value appears
-  somewhere in the tool's CSV, not that it belongs to the row or column the claim is about.
+- **Tier 2 coverage gap** — runs saved before memory and correlation CSVs existed have none
+  for those tools.
+- **A value match is not a meaning match** — a single `exact_value` may sit anywhere in the
+  tool's CSV. `exact_values` requires linked facts to share one row, but only when the
+  agent uses it.
 - **Single examiner only** — no multi-examiner export/merge workflow.
 - **No case management UI** — all interaction is CLI + Claude Code terminal.
 - **Live Amcache/MFT parsers may produce 0 entries** on some hive versions —
@@ -535,7 +542,6 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 - [ ] OpenSearch indexing for cross-case finding search and dashboards
 - [ ] XP .evt support via a separate parser path
-- [ ] Tier 2 CSV coverage for the dedicated Volatility tools (bridge the format gap)
 - [ ] Multi-examiner merge workflow
 - [ ] Browser-based review portal
 - [ ] Plaso/log2timeline integration for supertimeline generation
@@ -577,7 +583,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 709 passed
+# 724 passed
 ```
 
 ---
@@ -623,7 +629,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       709 tests
+├── tests/                       724 tests
 └── LICENSE                      MIT
 ```
 

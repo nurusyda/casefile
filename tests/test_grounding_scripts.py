@@ -162,6 +162,9 @@ _MOCK_GROUNDING_CLEAN = textwrap.dedent("""\
     def assert_sources_attested(finding, attested):
         return []
 
+    def split_superseded(findings):
+        return findings, []
+
     def build_claim_accuracy_report(results):
         total = len(results)
         contradicted = sum(r.contradicted for r in results)
@@ -236,6 +239,9 @@ _MOCK_GROUNDING_CONTRADICTED = textwrap.dedent("""\
     def assert_sources_attested(finding, attested):
         return []
 
+    def split_superseded(findings):
+        return findings, []
+
     def build_claim_accuracy_report(results):
         total = len(results)
         contradicted = sum(r.contradicted for r in results)
@@ -295,6 +301,9 @@ _MOCK_GROUNDING_RAISES = textwrap.dedent("""\
 
     def assert_sources_attested(finding, attested):
         return []
+
+    def split_superseded(findings):
+        return findings, []
 
     def build_claim_accuracy_report(results):
         return {

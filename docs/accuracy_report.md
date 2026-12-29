@@ -142,7 +142,7 @@ Two correction events, deliberately distinguished:
 - **Agent self-correction, no human (commit `2d7156e`, live DC re-run 2026-06-12).**
   The agent attested `total_records` while the audit log recorded
   `parsed_record_count`. The grounding verifier flagged it and the loop re-prompted with
-  no human edit. The recheck passed, but it only fails on CONTRADICTED claims, so it does
+  no human edit. The recheck passed, but it then only failed on CONTRADICTED claims, so it does
   not show that the ungrounded claims were resolved.
 
 ---
@@ -324,7 +324,7 @@ ones. Two examples, both committed to git history. Honesty valued over perfectio
 
 ### Known schema mismatch: Volatility3 audit field — surfaced and self-corrected (2026-06-12)
 
-The live SRL-2018-DC re-run on 2026-06-12 (commit `2d7156e`) initially produced 5 UNGROUNDED claims because the agent referenced `total_records` in its Volatility3 attestations, while the audit log records the field as `parsed_record_count`. The grounding verifier correctly refused to mark these as grounded. The report from before the correction is saved as `results/live_sift_ova_run_2026-06-13/SRL-2018-DC_accuracy.json`. The correction loop then re-prompted and its recheck passed, but that recheck only fails on CONTRADICTED claims, so it does not show that the 5 claims were resolved, and no corrected report from this run is saved. `results/SRL-2018-DC_session19.json` is an earlier run (2026-06-06), not the result of this one.
+The live SRL-2018-DC re-run on 2026-06-12 (commit `2d7156e`) initially produced 5 UNGROUNDED claims because the agent referenced `total_records` in its Volatility3 attestations, while the audit log records the field as `parsed_record_count`. The grounding verifier correctly refused to mark these as grounded. The report from before the correction is saved as `results/live_sift_ova_run_2026-06-13/SRL-2018-DC_accuracy.json`. The correction loop then re-prompted and its recheck passed, but that recheck then only failed on CONTRADICTED claims, so it does not show that the 5 claims were resolved, and no corrected report from this run is saved. `results/SRL-2018-DC_session19.json` is an earlier run (2026-06-06), not the result of this one.
 
 ### SRL-2018-RD01 live run (2026-06-12)
 

@@ -92,11 +92,11 @@ def _flag_suspicious(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return suspicious
 
 
-def _write_csv(records: list[dict[str, Any]], out_dir: Path) -> list[Path]:
+def _write_csv(records: list[dict[str, Any]], out_dir: Path, run_id: str) -> list[Path]:
     """Write parsed records as CSV to out_dir. Returns list of CSV paths."""
     if not records:
         return []
-    csv_path = out_dir / "pslist.csv"
+    csv_path = out_dir / f"pslist_{run_id}.csv"
     headers = list(records[0].keys())
     with csv_path.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=headers)
@@ -268,7 +268,7 @@ def parse_volatility_pslist(
     records = mem_result.get("records", [])
 
     # ── Write CSV output for grounding ────────────────────────────────────────
-    csv_files = _write_csv(records, out_dir)
+    csv_files = _write_csv(records, out_dir, invocation_id)
 
     # ── Flag suspicious entries ───────────────────────────────────────────────
     suspicious = _flag_suspicious(records)

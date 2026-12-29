@@ -71,6 +71,7 @@ reports_dir.mkdir(parents=True, exist_ok=True)
 report_path = reports_dir / f"{report_name}_findings.md"
 
 # ── Stats ─────────────────────────────────────────────────────────────────────
+findings = [f for f in findings if f.get("status") != "SUPERSEDED"]
 confirmed = [f for f in findings if f.get("confidence") == "CONFIRMED"]
 inferred  = [f for f in findings if f.get("confidence") == "INFERRED"]
 hypotheses = [f for f in findings if f.get("confidence") == "HYPOTHESIS"]

@@ -30,6 +30,7 @@ try:
         get_attested_sources,
         assert_sources_attested,
         build_claim_accuracy_report,
+        split_superseded,
     )
 except ImportError:
     # Allow running without `pip install -e .`
@@ -43,6 +44,7 @@ except ImportError:
             get_attested_sources,
             assert_sources_attested,
             build_claim_accuracy_report,
+            split_superseded,
         )
     except ImportError as e:
         print(f"[grounding] IMPORT ERROR: {e}", flush=True)
@@ -84,6 +86,8 @@ results = []
 total_contradicted = 0
 total_ungrounded = 0
 attestation_warnings: list[str] = []
+
+findings, superseded = split_superseded(findings)
 
 for finding in findings:
     fid = finding.get("id") or finding.get("finding_id", "<unknown>")
@@ -143,6 +147,7 @@ if any(r is None for r in results):
 if results:
     report = build_claim_accuracy_report(results)
     report["generated_at"] = datetime.now(timezone.utc).isoformat()
+    report["superseded"] = superseded
     Path(claim_report_path).parent.mkdir(parents=True, exist_ok=True)
     with open(claim_report_path, "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2)
