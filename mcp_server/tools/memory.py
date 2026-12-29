@@ -263,6 +263,11 @@ def parse_memory(
     sha_short = image_sha256[:16]
     cache_file = _cache_path(sha_short, plugin)
 
+    # A saved result carries the path of the image it came from, which would
+    # tell a blind agent the case and computer name.
+    if os.environ.get("CASEFILE_BLIND") == "1":
+        use_cache = False
+
     # ── Cache hit ──
     if use_cache and cache_file.exists():
         try:
@@ -289,6 +294,7 @@ def parse_memory(
                     },
                 )
                 cached["invocation_id"] = invocation_id
+                cached["image_path"] = str(image)
                 cached["cached"] = True
                 cached["duration_ms"] = duration_ms
                 return cached

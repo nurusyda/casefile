@@ -474,7 +474,7 @@ def parse_mft(
         f"-f {shlex.quote(str(mft))} "
         f"--at "
         f"--csv {shlex.quote(str(out_dir))} "
-        f"--csvf {shlex.quote(prefix)}"
+        f"--csvf {shlex.quote(prefix + '.csv')}"
     )
 
     # ── Run MFTECmd ───────────────────────────────────────────────────────────
@@ -510,7 +510,7 @@ def parse_mft(
 
     # ── Find and parse CSV output ─────────────────────────────────────────────
     # MFTECmd --at writes: mft_MFTECmd_Output.csv
-    csv_files = list(out_dir.glob(f"{prefix}_*.csv"))
+    csv_files = list(out_dir.glob(f"{prefix}*.csv"))
 
     if not csv_files:
         duration_ms = int((time.monotonic() - t_start) * 1000)

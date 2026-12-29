@@ -104,6 +104,8 @@ DEFAULT_EVENT_IDS = [
     1116,   # Defender malware detection
     5001,   # Defender real-time protection disabled
     5861,   # WMI permanent subscription
+    1102,   # Security log cleared
+    104,    # System log cleared
 ]
 
 # Event IDs that are HIGH CONFIDENCE indicators of malicious activity
@@ -115,6 +117,8 @@ _HIGH_CONFIDENCE_IDS = {
     5001,   # Defender disabled
     5861,   # WMI subscription — persistence
     4648,   # Explicit credentials — lateral movement indicator
+    1102,   # Security log cleared
+    104,    # System log cleared
 }
 
 # Suspicious process names in 4688 events
@@ -347,7 +351,7 @@ def parse_event_logs(
 
         event_ids:
             List of Event IDs to include. Uses --inc flag in EvtxECmd.
-            If None or empty, uses DEFAULT_EVENT_IDS (the 17 highest-value IDs
+            If None or empty, uses DEFAULT_EVENT_IDS (the 19 highest-value IDs
             for intrusion investigations).
             Pass event_ids=[] to collect ALL events (warning: very large output).
             Example: [4688, 4624, 4648, 7045, 1116]
@@ -592,6 +596,12 @@ def parse_event_logs(
     for csv_file in csv_files:
         raw = csv_file.read_text(encoding="utf-8-sig", errors="replace")
         all_entries.extend(_parse_evtx_csv(raw))
+
+    # These numbers mean "log cleared" only in their own log.  Elsewhere 104 is
+    # application noise and 1102 is, for one, an RDP client connecting.
+    _cleared_in = {"104": "System", "1102": "Security"}
+    all_entries = [e for e in all_entries
+                   if _cleared_in.get(str(e["event_id"]), e.get("channel")) == e.get("channel")]
 
     # ── Sort by timestamp ascending (chronological timeline) ──────────────────
     all_entries.sort(

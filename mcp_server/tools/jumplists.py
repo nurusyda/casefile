@@ -332,7 +332,7 @@ def parse_jumplists(
         f"{JLECMD_BIN} "
         f"{input_flag} "
         f"--csv {shlex.quote(str(out_dir))} "
-        f"--csvf {shlex.quote(prefix)}"
+        f"--csvf {shlex.quote(prefix + '.csv')}"
     )
 
     # ── Run JLECmd ────────────────────────────────────────────────────────────

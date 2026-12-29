@@ -150,6 +150,13 @@ retroactively rewrite the record.
   also holds case findings, and the June runs may have read it; nothing in the repository
   shows whether they did.
 
+- **CONFIRMED — parsers were silently incomplete, including in the June runs.**
+  `parse_amcache` and `parse_mft` returned zero entries because their output files were
+  written without `.csv` and then not found; this was not the "hive version" problem
+  described elsewhere in this file. The registry parser read only user accounts, because
+  the hive log files were not extracted. Log-cleared events (1102, 104) were not in the
+  default event list. All are fixed, and no investigation has been run since.
+
 - **HYPOTHESIS — the case clues may be dated 2023, not 2018.** Every in-repo timestamp
   (file-system metadata inside the disk/memory images, e.g. `2018-05-07T19:29:07Z` for
   the LARIAT service install) says 2018, and the case is named `SRL-2018` throughout
@@ -199,7 +206,7 @@ retroactively rewrite the record.
   DC case and 19 in total; they are now **11** and **27**. The verifier used to pass a
   claim when it could not read the CSV, and two DC CSVs had never been committed.
   `results/SRL-2018-DC_session19.json` still records 3, as it did at the time. Tests:
-  672, now **740**. Knowledge records: 260, now **259** (one case-specific record removed).
+  672, now **751**. Knowledge records: 260, now **259** (one case-specific record removed).
 
 ---
 
@@ -342,8 +349,9 @@ is reported as such.
 `prd-blind.json` (open questions only) and starts it in a fresh folder, with saved memory,
 shell and web access off, reading of this repository denied, and no case indicators
 loaded. It refuses a case folder that already holds `iocs.md`, `CASE.md`, `prd.json`,
-findings or reports. It has been tested with a stand-in for Claude only; no blind
-investigation has been run. A model may also know a public case from its training.
+findings or reports. `CASEFILE_MAX_ITER` limits the loop for one run, and each run writes
+`analysis/run_manifest_*.json` with the commit, settings and model names used. Setup has
+been checked with real Claude; no blind investigation has been run. A model may also know a public case from its training.
 
 ### The Seven Laws
 
@@ -551,9 +559,6 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
   agent uses it.
 - **Single examiner only** — no multi-examiner export/merge workflow.
 - **No case management UI** — all interaction is CLI + Claude Code terminal.
-- **Live Amcache/MFT parsers may produce 0 entries** on some hive versions —
-  the SRL-2018-FILE case relied on pre-existing CSVs from a prior session for
-  those artifact types (documented gap in findings).
 - **Not tested on a clean SIFT OVA from scratch** — `setup-sift.sh` has been
   validated incrementally.
 
@@ -604,7 +609,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 740 tests
+# 751 tests
 ```
 
 ---
@@ -650,7 +655,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       740 tests
+├── tests/                       751 tests
 └── LICENSE                      MIT
 ```
 
