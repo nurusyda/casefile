@@ -79,6 +79,15 @@ _capture_tokens() {
     log "Token usage captured for iteration ${iter_num}"
 }
 
+# Copy the current claim report and findings into this run's history folder.
+save_grounding_snapshot() {
+    local label="$1"
+    local report="${CASE_DIR}/analysis/claim_accuracy_report.json"
+    local findings="${CASEFILE_CASE_DIR}/findings.json"
+    if [ -f "${report}" ]; then cp "${report}" "${HISTORY_DIR}/${label}_report.json"; fi
+    if [ -f "${findings}" ]; then cp "${findings}" "${HISTORY_DIR}/${label}_findings.json"; fi
+}
+
 # ── Generate .mcp.json with correct CASEFILE_CASE_DIR (jq avoids shell injection) ──
 generate_mcp_json() {
     jq -n         --arg case_dir "${CASEFILE_CASE_DIR}"         --arg examiner "${CASEFILE_EXAMINER:-casefile}"         --arg script_dir "${SCRIPT_DIR}"         '{
@@ -151,6 +160,8 @@ Optional keys:
   audit_field  : exact audit field path to validate (e.g. path, pid)
   audit_expected: expected value or comparison (e.g. ">0", "True")
   exact_value  : verbatim value from tool output for Tier-2 CSV verification
+  exact_values : list of 2+ values that are on one CSV row; use it when the claim
+                 links facts, such as a process name and its PID
 
 Example (correct):
   evidence_quotes=[
@@ -265,6 +276,7 @@ PYEOF
 
         # ── PHASE 2: GROUNDING VERIFICATION ─────────────────────────────────
         log "Running post-completion grounding verification..."
+        rm -f "${CASE_DIR}/analysis/claim_accuracy_report.json"
         set +e
         CASE_DIR="${CASE_DIR}" \
         AUDIT_LOG="${CASEFILE_CASE_DIR}/audit/mcp.jsonl" \
@@ -285,10 +297,17 @@ PYEOF
             log "GROUNDING FAILURE: ungrounded or contradicted claims detected."
             log "Feeding correction prompt back to Claude (max 3 correction iterations)..."
 
+            # Keep what was checked before and after each correction, so a
+            # claim of self-correction can be verified later.
+            mkdir -p "${CASE_DIR}/analysis/grounding_history"
+            HISTORY_DIR=$(mktemp -d "${CASE_DIR}/analysis/grounding_history/$(date -u +%Y%m%dT%H%M%SZ)-XXXX")
+            log "Grounding history: ${HISTORY_DIR}"
+
             CORRECTION_ITER=0
             while [ "${CORRECTION_ITER}" -lt 3 ] && [ "${GROUNDING_EXIT}" -eq 2 ]; do
                 CORRECTION_ITER=$((CORRECTION_ITER + 1))
                 log "Correction iteration ${CORRECTION_ITER}/3..."
+                save_grounding_snapshot "correction_${CORRECTION_ITER}_before"
 
                 if ! CORRECTION_PROMPT=$(CASE_DIR="${CASE_DIR}" AUDIT_LOG="${CASEFILE_CASE_DIR}/audit/mcp.jsonl" FINDINGS_FILE="${CASEFILE_CASE_DIR}/findings.json" PYTHONPATH="${SCRIPT_DIR}" python3 scripts/grounding_correction_prompt.py); then
                     log "ERROR: grounding_correction_prompt.py failed"
@@ -302,6 +321,8 @@ PYEOF
                 # Capture token usage for this correction iteration
                 _capture_tokens "${iteration}" "${CORRECTION_ITER}"
 
+                # A stale report must not be saved as this round's "after".
+                rm -f "${CASE_DIR}/analysis/claim_accuracy_report.json"
                 set +e
                 CASE_DIR="${CASE_DIR}" \
                 AUDIT_LOG="${CASEFILE_CASE_DIR}/audit/mcp.jsonl" \
@@ -312,6 +333,7 @@ PYEOF
                 GROUNDING_EXIT=$?
                 set -e
                 log "Grounding re-check exit: ${GROUNDING_EXIT}"
+                save_grounding_snapshot "correction_${CORRECTION_ITER}_after"
             done
 
             if [ "${GROUNDING_EXIT}" -eq 1 ]; then

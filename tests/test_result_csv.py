@@ -108,3 +108,71 @@ def test_queried_name_does_not_ground_itself(case, monkeypatch):
     inv = result["invocation_id"]
     assert _status(case, "correlate_evidence", inv, "never_there.exe") == "CONTRADICTED"
     assert _status(case, "correlate_evidence", inv, "NOT_FOUND") == "GROUNDED"
+
+
+# ── Values that must share a row ────────────────────────────────────────────
+
+def _pair_status(case, tool, invocation_id, values):
+    finding = {"id": "F-1", "confidence": "CONFIRMED", "evidence_quotes": [{
+        "tool": tool, "claim": " / ".join(values),
+        "invocation_id": invocation_id, "exact_values": values,
+    }]}
+    return verify_finding_claims(finding, str(case / "audit.jsonl")).claims[0].status
+
+
+@pytest.mark.parametrize("values, status", [
+    (["madeup_svc.exe", "4321"], "GROUNDED"),
+    (["madeup_kid.exe", "4400", "4321"], "GROUNDED"),     # name, PID, parent PID
+    (["madeup_svc.exe", "4400"], "CONTRADICTED"),         # real process, another's real PID
+    (["4321", "4321"], "CONTRADICTED"),                   # one cell cannot count twice
+    (["PID", "ImageFileName"], "CONTRADICTED"),           # header names are not evidence
+])
+def test_linked_values_must_be_on_one_row(case, monkeypatch, values, status):
+    result = _run_memory(case, monkeypatch, PSLIST)
+    assert _pair_status(case, "parse_memory", result["invocation_id"], values) == status
+
+
+def test_each_value_of_the_wrong_pair_is_real_on_its_own(case, monkeypatch):
+    result = _run_memory(case, monkeypatch, PSLIST)
+    for value in ("madeup_svc.exe", "4400"):
+        assert _status(case, "parse_memory", result["invocation_id"], value) == "GROUNDED"
+
+
+@pytest.mark.parametrize("bad", ["madeup_svc.exe", ["only_one"], ["a", ""], ["a", 4]])
+def test_exact_values_must_be_two_or_more_strings(bad):
+    from mcp_server.tools.grounding import GroundingSchemaError, validate_evidence_quotes
+    with pytest.raises(GroundingSchemaError):
+        validate_evidence_quotes({"confidence": "CONFIRMED", "evidence_quotes": [
+            {"tool": "parse_memory", "claim": "c", "exact_values": bad}]})
+
+
+# ── Dedicated Volatility tools ──────────────────────────────────────────────
+
+NETSCAN = (
+    "Volatility 3 Framework 2.20.0\n\n"
+    "Offset\tProto\tLocalAddr\tLocalPort\tForeignAddr\tForeignPort\tState\tPID\tOwner\tCreated\n\n"
+    "0x1\tTCPv4\t10.0.0.1\t49000\t10.0.0.9\t8080\tESTABLISHED\t4321\tmadeup_svc.exe\t-\n"
+    "0x2\tTCPv4\t10.0.0.1\t49001\t10.0.0.7\t443\tCLOSED\t4400\tmadeup_kid.exe\t-\n"
+)
+
+
+@pytest.mark.parametrize("name, stdout, right, wrong", [
+    ("pslist", PSLIST, ["madeup_svc.exe", "4321"], ["madeup_svc.exe", "4400"]),
+    ("netscan", NETSCAN, ["madeup_svc.exe", "10.0.0.9"], ["madeup_svc.exe", "10.0.0.7"]),
+])
+def test_volatility_tools_list_a_csv_that_can_be_checked(case, monkeypatch, name, stdout, right, wrong):
+    import importlib
+    tool = getattr(importlib.import_module(f"mcp_server.tools.vol_{name}"), f"parse_volatility_{name}")
+    image = case / "image.raw"
+    image.write_bytes(b"not a real memory image")
+    monkeypatch.setattr("mcp_server.tools.memory.run_tool",
+                        lambda cmd, timeout=0: subprocess.CompletedProcess(cmd, 0, stdout, ""))
+    first = tool(str(image), output_dir=str(case / "out"), use_cache=False)
+    second = tool(str(image), output_dir=str(case / "out"), use_cache=False)
+    entry = _last_entry(case)
+    assert entry["invocation_id"] == second["invocation_id"]
+    assert entry["csv_files"] and first["invocation_id"] not in entry["csv_files"][0]
+    # cited by the MCP tool name, as an agent would
+    cited = f"parse_volatility_{name}"
+    assert _pair_status(case, cited, second["invocation_id"], right) == "GROUNDED"
+    assert _pair_status(case, cited, second["invocation_id"], wrong) == "CONTRADICTED"

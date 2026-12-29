@@ -44,6 +44,7 @@ import csv
 import json
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Optional
@@ -64,6 +65,8 @@ _TOOL_NAME_ALIASES: dict[str, str] = {
     "parse_mft":        "MFTECmd",
     "Volatility3-windows.pslist":  "Volatility3",
     "Volatility3-windows.netscan": "Volatility3",
+    "parse_volatility_pslist":  "Volatility3",
+    "parse_volatility_netscan": "Volatility3",
     "mcp__casefile__detect_host_type": "detect_host_type",
     "mcp__casefile__correlate_evidence": "correlate_evidence",
     "mcp__casefile__provenance_tag": "provenance_tag",
@@ -438,9 +441,19 @@ def _audit_field_proves(entry: dict, audit_field: str, audit_expected: str, clai
 # _verify_exact_value_in_csv — Tier 2: value verification against CSV output
 # ---------------------------------------------------------------------------
 
+def _quoted_values(quote: dict) -> list[str]:
+    """Values a quote asserts: exact_values (one CSV row) and/or exact_value."""
+    many = quote.get("exact_values")
+    values = [str(v) for v in many if str(v).strip()] if isinstance(many, list) else []
+    single = quote.get("exact_value")
+    if single and str(single) not in values:
+        values.append(str(single))
+    return values
+
+
 def _verify_exact_value_in_csv(
     csv_files: list[str],
-    exact_value: str,
+    exact_value: "str | list[str]",
 ) -> tuple[bool, str, bool]:
     """Search csv_files for exact_value (case-insensitive exact field match).
 
@@ -448,6 +461,9 @@ def _verify_exact_value_in_csv(
     value equals exact_value — prevents false grounding from partial or
     path matches (e.g. "subject_srv.exe" must not match "subject_srv.exe.bak"
     or "C:\\Temp\\subject_srv.exe").
+
+    A list of two or more values must all be cells of one data row, each in its
+    own cell; the header row does not count.
 
     Returns (found: bool, note: str, any_read: bool).
     any_read is False when all files were skipped (too large, unreadable,
@@ -459,7 +475,12 @@ def _verify_exact_value_in_csv(
     if not csv_files:
         return False, "no CSV files available in audit entry", False
 
-    needle = exact_value.lower()
+    values = [exact_value] if isinstance(exact_value, str) else list(exact_value)
+    needles = Counter(v.strip().lower() for v in values)
+    if len(values) == 1:
+        label, together = f"exact_value {values[0]!r}", ""
+    else:
+        label, together = f"exact_values {values!r}", " together on one row"
     read_count = 0  # files actually opened and parsed (excludes skipped)
 
     for csv_path in csv_files:
@@ -496,23 +517,24 @@ def _verify_exact_value_in_csv(
         try:
             with p.open(newline="", encoding="utf-8", errors="replace") as fh:
                 reader = csv.reader(fh)
+                if len(values) > 1:
+                    next(reader, None)  # header names are not evidence
                 field_match = any(
-                    cell.strip().lower() == needle
+                    not (needles - Counter(cell.strip().lower() for cell in row))
                     for row in reader
-                    for cell in row
                 )
         except (OSError, csv.Error):
             continue  # malformed or unreadable — skip, not counted as read
         read_count += 1
         if field_match:
             return True, (
-                f"exact_value {exact_value!r} found in CSV output "
+                f"{label} found{together} in CSV output "
                 f"({read_count} of {len(csv_files)} file(s) read)"
             ), True
 
     any_read = read_count > 0
     return False, (
-        f"exact_value {exact_value!r} NOT found in any CSV "
+        f"{label} NOT found{together} in any CSV "
         f"({read_count} file(s) read, {len(csv_files)} total considered)"
     ), any_read
 
@@ -565,6 +587,16 @@ def validate_evidence_quotes(finding: dict) -> None:
             raise GroundingSchemaError(
                 f"Finding {finding_id!r} evidence_quotes[{i}]['claim'] "
                 "must be a non-empty string."
+            )
+        many = quote.get("exact_values")
+        if many is not None and (
+            not isinstance(many, list)
+            or len(many) < 2
+            or not all(isinstance(v, str) and v.strip() for v in many)
+        ):
+            raise GroundingSchemaError(
+                f"Finding {finding_id!r} evidence_quotes[{i}]['exact_values'] "
+                "must be a list of two or more non-empty strings."
             )
         inv_id = quote.get("invocation_id")
         if inv_id is not None and (
@@ -838,7 +870,7 @@ def verify_finding_claims(
             if field_status == "OK":
                 # Field check passed — additionally run Tier 2 CSV check
                 # if exact_value is supplied.
-                exact_value = quote.get("exact_value")
+                exact_value = _quoted_values(quote)
                 tier2_csv = _should_run_tier2(entry)
                 if exact_value and tier2_csv:
                     claim_results.append(_apply_tier2_csv_check(
@@ -885,7 +917,7 @@ def verify_finding_claims(
         else:
             # Attestation-only — tool ran, no audit_field check.
             # Tier 2: if exact_value + csv_files present, verify value in CSV.
-            exact_value = quote.get("exact_value")
+            exact_value = _quoted_values(quote)
             tier2_csv = _should_run_tier2(entry)
 
             if exact_value and tier2_csv:
@@ -936,6 +968,22 @@ def verify_finding_claims(
 # ---------------------------------------------------------------------------
 # Source Attestation Registry
 # ---------------------------------------------------------------------------
+
+def split_superseded(findings: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Return (active findings, superseded ones).
+
+    A finding only drops out when the finding named as its replacement exists,
+    so a bare status cannot hide a claim.
+    """
+    ids = {f.get("id") for f in findings}
+    active, replaced = [], []
+    for f in findings:
+        if f.get("status") == "SUPERSEDED" and f.get("superseded_by") in ids:
+            replaced.append({"finding_id": f.get("id"), "replaced_by": f["superseded_by"]})
+        else:
+            active.append(f)
+    return active, replaced
+
 
 def get_attested_sources(audit_log_path: str) -> set[str]:
     """Return the set of tool names with audit entries in this session.

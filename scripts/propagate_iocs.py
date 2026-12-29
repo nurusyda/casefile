@@ -92,7 +92,8 @@ def main() -> None:
     _enforce_case_root(target_dir, "target")
 
     findings = load_findings(source_dir)
-    confirmed = [f for f in findings if f.get("confidence") == "CONFIRMED"]
+    confirmed = [f for f in findings if f.get("confidence") == "CONFIRMED"
+                 and f.get("status") != "SUPERSEDED"]
 
     print(f"Source: {source_dir.name}")
     print(f"  Total findings : {len(findings)}")

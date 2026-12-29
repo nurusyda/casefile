@@ -18,6 +18,7 @@ Environment variables:
   CLAIM_REPORT    — path to write updated claim_accuracy_report.json
 """
 import json
+from datetime import datetime, timezone
 import os
 import sys
 from pathlib import Path
@@ -26,6 +27,7 @@ try:
     from mcp_server.tools.grounding import (
         verify_finding_claims,
         build_claim_accuracy_report,
+        split_superseded,
     )
 except ImportError as e:
     print(f"[grounding-recheck] IMPORT ERROR: {e}", flush=True)
@@ -45,6 +47,8 @@ with open(findings_file, encoding="utf-8") as fh:
 
 results = []
 total_contradicted = 0
+total_ungrounded = 0
+findings, superseded = split_superseded(findings)
 
 for finding in findings:
     fid = finding.get("id") or finding.get("finding_id", "<unknown>")
@@ -52,6 +56,13 @@ for finding in findings:
         result = verify_finding_claims(finding, audit_log_path)
         results.append(result)
         total_contradicted += result.contradicted
+        total_ungrounded += result.ungrounded
+        if result.ungrounded > 0:
+            print(
+                f"[grounding-recheck] STILL UNGROUNDED — {fid}: "
+                f"{result.ungrounded} claim(s)",
+                flush=True,
+            )
         if result.contradicted > 0:
             for claim in result.claims:
                 if claim.status == "CONTRADICTED":
@@ -86,13 +97,16 @@ else:
         "error": f"All {total_contradicted} finding verifications raised exceptions — "
                  f"check [grounding-recheck] stderr lines above for details.",
     }
+report["generated_at"] = datetime.now(timezone.utc).isoformat()
+report["superseded"] = superseded
 with open(claim_report_path, "w", encoding="utf-8") as fh:
     json.dump(report, fh, indent=2)
 print(
     f"[grounding-recheck] hallucination_rate={report.get('hallucination_rate')} "
     f"contradicted={report.get('contradicted')} "
+    f"ungrounded={report.get('ungrounded')} "
     f"attested_only={report.get('attested_only')}",
     flush=True,
 )
 
-sys.exit(2 if total_contradicted > 0 else 0)
+sys.exit(2 if total_contradicted > 0 or total_ungrounded > 0 else 0)

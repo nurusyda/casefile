@@ -48,6 +48,7 @@ accuracy_file = case_path / "analysis" / "claim_accuracy_report.json"
 accuracy = json.loads(accuracy_file.read_text(encoding="utf-8")) if accuracy_file.exists() else {}
 
 # -- Stats
+findings = [f for f in findings if f.get("status") != "SUPERSEDED"]
 confirmed = [f for f in findings if f.get("confidence") == "CONFIRMED"]
 inferred  = [f for f in findings if f.get("confidence") == "INFERRED"]
 total_claims  = accuracy.get("total_claims", 0)

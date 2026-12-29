@@ -119,8 +119,17 @@ def record_finding(
     supporting_tool: str,
     mitre_technique: Optional[str] = None,
     evidence_quotes: Optional[list] = None,
+    supersedes: Optional[str] = None,
 ) -> dict:
-    """Stage a forensic finding as DRAFT."""
+    """Stage a forensic finding as DRAFT.
+
+    evidence_quotes: dicts with tool, claim, invocation_id, and exact_value
+    (one CSV cell). Use exact_values (a list of two or more cells that are on
+    one CSV row) when the claim links facts, such as a process name and its PID.
+
+    supersedes: finding_id of a DRAFT finding this one corrects. The old finding
+    stays in findings.json marked SUPERSEDED and is no longer verified.
+    """
     # CLAUDE.md LAW 4 defines three labels and the reports in reports/ use all
     # three, so the state machine stores all three.  An unrecognised value is
     # still downgraded to INFERRED (losing the finding would be worse), but the
@@ -234,6 +243,15 @@ def record_finding(
         except Exception:
             findings = []
 
+    _replaced: Optional[dict] = None
+    if supersedes is not None:
+        _replaced = next(
+            (x for x in findings if x.get("id") == supersedes and x.get("status") == "DRAFT"),
+            None,
+        )
+        if _replaced is None:
+            raise ValueError(f"supersedes={supersedes!r} is not a DRAFT finding in this case")
+
     finding_id = _next_finding_id(case_dir)
     invocation_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
@@ -256,8 +274,11 @@ def record_finding(
         "evidence_quotes": _eq,
         "claim_confidence": _claim_confidence,
         "confidence_coerced_from": _confidence_coerced_from,
+        "supersedes": supersedes,
     }
 
+    if _replaced is not None:
+        _replaced.update(status="SUPERSEDED", superseded_by=finding_id, superseded_at=now)
     findings.append(record)
     _write_json(findings_file, findings)
 
@@ -297,6 +318,7 @@ def record_finding(
             "evidence_quotes_count": len(_eq),
             "grounding_warning": _grounding_warning,
             "confidence_coerced_from": _confidence_coerced_from,
+            "supersedes": supersedes,
         },
     )
 
