@@ -1188,7 +1188,7 @@ class TestAttestedOnly:
         assert report["grounded"] == 0
         assert report["findings"][0]["attested_only"] == 1
 
-    def test_does_not_trigger_the_correction_loop(self, tmp_path):
+    def test_asks_for_one_retry_and_is_not_reported_as_wrong(self, tmp_path):
         import json, os, subprocess, sys
         from pathlib import Path
         self._result(tmp_path, {})  # writes the audit log
@@ -1206,8 +1206,10 @@ class TestAttestedOnly:
         for script in ("grounding_verify.py", "grounding_recheck.py"):
             run = subprocess.run([sys.executable, str(root / "scripts" / script)],
                                  env=env, capture_output=True, text=True, timeout=60)
-            assert run.returncode == 0, run.stdout + run.stderr
-            assert "attested_only=1" in run.stdout
+            # 4 = nothing contradicted, but something was not proven
+            assert run.returncode == 4, run.stdout + run.stderr
+            report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+            assert (report["attested_only"], report["contradicted"]) == (1, 0)
 
 
 # ===========================================================================

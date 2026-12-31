@@ -135,4 +135,6 @@ if report.get("confirmed_without_grounded"):
         flush=True,
     )
 
-sys.exit(2 if total_contradicted > 0 or total_ungrounded > 0 else 0)
+if total_contradicted > 0 or total_ungrounded > 0:
+    sys.exit(2)
+sys.exit(4 if any(r.attested_only for r in results) else 0)

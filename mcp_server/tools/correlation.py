@@ -834,8 +834,8 @@ def detect_host_type(case_dir: str) -> dict:
             )
             indicators.append("No Amcache.hve — consistent with domain controller role")
             recommendation = (
-                "Primary evidence: parse_event_logs() on Security.evtx with "
-                "EIDs [4624, 4625, 4648, 4768, 4769, 4771, 7045, 4720, 4728, 1102]. "
+                "Primary evidence: parse_event_logs() on the whole evtx folder, keeping the "
+                "default IDs and adding extra_event_ids=[4728, 4768, 4769, 4771]. "
                 "correlate_evidence() has limited value — DC rarely has Prefetch/Amcache. "
                 "Use parse_registry() on SYSTEM/SECURITY hives for service installs."
             )

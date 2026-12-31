@@ -106,6 +106,10 @@ DEFAULT_EVENT_IDS = [
     5861,   # WMI permanent subscription
     1102,   # Security log cleared
     104,    # System log cleared
+    4697,   # Service installed (Security log)
+    4698,   # Scheduled task created (Security log)
+    4720,   # Account created
+    4732,   # Account added to a local group
 ]
 
 # Event IDs that are HIGH CONFIDENCE indicators of malicious activity
@@ -335,6 +339,7 @@ def parse_event_logs(
     event_ids: Optional[list[int]] = None,
     output_dir: Optional[str] = None,
     include_all: bool = False,
+    extra_event_ids: Optional[list[int]] = None,
 ) -> dict[str, Any]:
     """
     Parse Windows Event Log files (.evtx) using EvtxECmd and return
@@ -351,10 +356,14 @@ def parse_event_logs(
 
         event_ids:
             List of Event IDs to include. Uses --inc flag in EvtxECmd.
-            If None or empty, uses DEFAULT_EVENT_IDS (the 19 highest-value IDs
+            If None or empty, uses DEFAULT_EVENT_IDS (the highest-value IDs
             for intrusion investigations).
             Pass event_ids=[] to collect ALL events (warning: very large output).
             Example: [4688, 4624, 4648, 7045, 1116]
+
+        extra_event_ids:
+            Event IDs to collect IN ADDITION to event_ids or the default list.
+            Prefer this to event_ids, which replaces the default list.
 
         output_dir:
             Where EvtxECmd writes CSV output.
@@ -432,6 +441,9 @@ def parse_event_logs(
 
     # ── Resolve event IDs ─────────────────────────────────────────────────────
     ids_to_use = event_ids if event_ids is not None else DEFAULT_EVENT_IDS
+    # An empty list means "all events", so there is nothing to add to it.
+    if extra_event_ids and ids_to_use:
+        ids_to_use = list(dict.fromkeys([*ids_to_use, *(int(i) for i in extra_event_ids)]))
 
     # ── Resolve output directory ──────────────────────────────────────────────
     if output_dir:

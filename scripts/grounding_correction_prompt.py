@@ -89,9 +89,26 @@ if ungrounded_lines:
     lines.extend(ungrounded_lines)
 else:
     lines.append("  (No UNGROUNDED claims found.)")
+unproven_lines = [
+    f"  Finding {fdata.get('finding_id', '<unknown>')}: '{claim.get('claim_text', '')[:120]}'"
+    f"\n    Reason: {claim.get('note', '')}"
+    for fdata in report.get("findings", [])
+    for claim in fdata.get("claims", [])
+    if claim.get("status") == "ATTESTED_ONLY"
+]
+if unproven_lines:
+    lines.append("NOT PROVEN claims (the tool ran, but what you claimed was not checked):")
+    lines.extend(unproven_lines)
+    lines += [
+        "  Prove each one from a row, or record a replacement labelled INFERRED.",
+        "  Quote a cell that says what happened, not only a time or an empty label.",
+        "  Every name, address, domain or hash in the claim must be on that row.",
+        '  For a long cell, give one other whole cell plus "contains": "<word>".',
+    ]
+
 lines += [
     "",
-    "For each CONTRADICTED or UNGROUNDED claim:",
+    "For each CONTRADICTED, UNGROUNDED or NOT PROVEN claim:",
     "  1. Call get_findings() via MCP to retrieve the current finding.",
     "  2. Inspect the audit/mcp.jsonl entries for the relevant tool calls.",
     "     The invocation_id is in each audit entry — use it to find the exact",

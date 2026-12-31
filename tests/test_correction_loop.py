@@ -37,7 +37,12 @@ if "GROUNDING CORRECTION" not in prompt:
     (case / "audit" / "mcp.jsonl").write_text(json.dumps({
         "invocation_id": "inv_1", "tool": "Volatility3-windows.pslist",
         "csv_files": [str(case / "p.csv")]}) + "\n")
-    finding(["madeup_a.exe", "8765"])          # real name, real PID, wrong pair
+    if os.environ["MODE"] == "unproven":
+        record_finding("t", "o", "i", "INFERRED", "x", "x",
+                       evidence_quotes=[{"tool": "parse_volatility_pslist",
+                                         "claim": "a pslist ran", "invocation_id": "inv_1"}])
+    else:
+        finding(["madeup_a.exe", "8765"])      # real name, real PID, wrong pair
 elif os.environ["MODE"] == "downgrade":
     record_finding("t", "o", "i", "INFERRED", "x", "x", supersedes="F-casefile-001")
 elif os.environ["MODE"] == "unquote":
@@ -64,6 +69,8 @@ def _run(tmp_path, mode):
         shutil.copytree(ROOT / name, repo / name,
                         ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy(ROOT / "ralph.sh", repo / "ralph.sh")
+    (repo / "reports").mkdir()
+    (repo / "reports" / "other_case.md").write_text("not this case", encoding="utf-8")
     case.mkdir()
     stub.mkdir()
     (case / "prd.json").write_text("{}", encoding="utf-8")
@@ -72,7 +79,7 @@ def _run(tmp_path, mode):
     claude.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{stub}/fake.py" "$@"\n', encoding="utf-8")
     claude.chmod(0o755)
     env = {**os.environ, "HOME": str(tmp_path), "REPO": str(repo), "MODE": mode,
-           "CASEFILE_CASE_DIR": str(case), "CASEFILE_CASE_ROOT": str(case),
+           "CASEFILE_CASE_DIR": str(case),
            "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}"}
     run = subprocess.run(["bash", str(repo / "ralph.sh"), str(case)],
                          env=env, capture_output=True, text=True, timeout=180)
@@ -108,6 +115,30 @@ def test_unresolved_claims_fail_the_run(tmp_path, mode, left):
         assert _report(history, "correction_1_after")["ungrounded"] == 1
     assert run.returncode == 3, run.stdout[-3000:] + run.stderr[-3000:]
     assert _report(history, "correction_3_after")[left] == 1
+
+
+def test_every_run_is_locked_to_its_case_folder(tmp_path):
+    _run(tmp_path, "fix")
+    config = json.loads((tmp_path / "repo" / ".mcp.json").read_text(encoding="utf-8"))
+    env = config["mcpServers"]["casefile"]["env"]
+    assert env["CASEFILE_CASE_ROOT"] == env["CASEFILE_CASE_DIR"] == str(tmp_path / "case")
+
+
+def test_every_run_ends_with_one_report(tmp_path):
+    run, history = _run(tmp_path, "fix")
+    page = (history.parent.parent.parent / "reports" / "report.html").read_text(encoding="utf-8")
+    assert "F-casefile-002" in page and "F-casefile-001" not in page
+    assert "evidence row, from p.csv" in page
+    assert "Not checked" in page
+    assert not (history.parent.parent.parent / "reports" / "other_case.md").exists()
+
+
+def test_an_unproven_claim_is_sent_back_once_and_does_not_fail_the_run(tmp_path):
+    run, history = _run(tmp_path, "unproven")
+    assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-3000:]
+    assert _report(history, "correction_1_after")["attested_only"] == 1
+    assert not (history / "correction_2_before_report.json").exists()
+    assert "still NOT PROVEN" in run.stdout
 
 
 # ── Weakening and vanishing ─────────────────────────────────────────────────

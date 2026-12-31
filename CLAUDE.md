@@ -29,7 +29,7 @@ All output goes to:
 
 ## LAW 2 — MCP FIRST (NEVER RAW SHELL FOR FORENSIC TOOLS)
 
-You have five forensic MCP functions. Use them. Never bypass them with raw shell.
+Use the forensic MCP functions. The five below are the core. Never bypass them with raw shell.
 
 | MCP Function          | What it does                                    | Tool behind it   |
 |-----------------------|-------------------------------------------------|------------------|
@@ -38,6 +38,16 @@ You have five forensic MCP functions. Use them. Never bypass them with raw shell
 | `parse_event_logs()`  | Filtered Windows events + IOC matching          | EvtxECmd         |
 | `parse_registry()`    | Persistence, Run keys, USB, UserAssist          | RECmd            |
 | `parse_mft()`         | Full filesystem timeline + timestomping         | MFTECmd          |
+
+Also use these whenever their input exists. If one is skipped, say why in the report.
+
+| MCP Function | What it adds |
+|---|---|
+| `parse_memory()`, `parse_volatility_pslist()`, `parse_volatility_netscan()` | Processes, command lines, injected code, connections |
+| `parse_hayabusa()` | Sigma rule detections across all event logs |
+| `parse_shellbags()`, `parse_lnk()`, `parse_jumplists()` | Folders and files a user opened |
+| `parse_usn_journal()` | Files created, renamed and deleted |
+| `check_timeline_contradictions()` | Times that disagree with each other |
 
 ## INFERENCE CONSTRAINT LEVELS PER TOOL
 
@@ -50,6 +60,9 @@ Each tool has a maximum inference level you may assert without corroboration:
 | `parse_event_logs()`  | CONFIRMED          | File-level attribution            |
 | `parse_registry()`    | INFERRED           | Actual execution (use Amcache)    |
 | `parse_mft()`         | INFERRED           | Who wrote the file (use event logs)|
+
+These limits apply to interpretation (that code ran, who did it). A fact a record states
+directly follows the CONFIDENCE rules below.
 
 Rule: You may not assert CONFIRMED on a finding that requires corroboration unless you have
 run the corroborating tool and its output supports the claim.
@@ -121,13 +134,16 @@ When calling `record_finding()`, set `confidence=` based on the following:
 
 The verdict is deterministic. Do not override it with other reasoning.
 
-### Fallback rule — when correlate_evidence() was NOT called (e.g. a Run key, a log event):
-- The finding involves behavioral interpretation ("likely", "appears to", "suggests") → `"INFERRED"`
-- The finding has direct CSV evidence but no correlate_evidence() verdict → `"INFERRED"`
-- No artifact evidence at all → `"INFERRED"` (note absence explicitly in observation text)
+### Rule for everything else (event log, registry, file system, network):
+- `"CONFIRMED"`: the finding states only what one record says, and quotes at least two cells
+  from that row with `exact_values`. One quoted cell must contain the name, file, account or
+  address the finding is about. A time plus an empty label (such as `Path: `) does not count.
+- `"INFERRED"`: anything about intent, attribution or effect ("malicious", "attacker",
+  "likely"), or when the deciding cell is too long to quote whole.
+- `"HYPOTHESIS"`: no artifact evidence.
 
-Note: You may NOT declare `"CONFIRMED"` without a `correlate_evidence()` verdict.
-If you have multi-parser agreement but have not called `correlate_evidence()`, call it first.
+Write the recorded fact and the interpretation as separate sentences or findings, so the fact
+can be CONFIRMED while the interpretation stays INFERRED.
 
 ### Workflow — read the verdict before deciding:
 ```
@@ -152,8 +168,8 @@ correlate_evidence("example.exe", ...) → verdict: "CONFIRMED_RUNNING"
 correlate_evidence("svchost.exe", ...)    → verdict: "INSTALLED_NEVER_RAN"
 → record_finding(..., confidence="INFERRED")    ✅
 
-parse_registry(...) found a Run key alone  → no correlate_evidence call yet
-→ record_finding(..., confidence="INFERRED")    ✅  (single source)
+parse_registry(...) shows a Run key, name and value quoted from one row
+→ "this Run key exists" is CONFIRMED; "an attacker created it" is INFERRED
 ```
 
 Never write `confidence="INFERRED"` on a finding whose supporting
@@ -215,17 +231,26 @@ OBSERVE:
     DOMAIN_CONTROLLER → primary: parse_event_logs() (Security.evtx, System.evtx), then parse_registry()
     MEMORY_ONLY → parse_memory() exclusively
     UNKNOWN → parse_event_logs() first to discover what artifact profile exists
-  - Then call ONLY the tools indicated by host_type above. Do not call all parsers unconditionally.
+  - Start with the tools indicated by host_type above, then run any other tool whose input exists.
     For WORKSTATION: steps 1-5 below apply.
     For DOMAIN_CONTROLLER: skip steps 1-2 (no Amcache/Prefetch), run steps 3-4 only.
     For MEMORY_ONLY: skip steps 1-5, use parse_memory() only.
   1. parse_amcache(amcache_path=<amcache_path>)          [WORKSTATION only]
   2. parse_prefetch(prefetch_dir=<prefetch_dir>)          [WORKSTATION only]
-  3. parse_event_logs(evtx_path=<evtx_path>, event_ids=[4624,4625,4648,4688,4720,4732,7045,1102])
+  3. parse_event_logs(evtx_path=<directory with ALL .evtx files>, output_dir=<a>)
+     Do not pass event_ids on this call: passing a list REPLACES the default list.
+     Then call it again with a different output_dir and
+     event_ids=[4697,4698,4720,4732,4768,4769,4771,5857,5858,5859,5860]
   4. parse_registry(hive_path=<hive_path>)
   5. parse_mft(mft_path=<mft_path>)                      [WORKSTATION only]
 
+  If a result is capped (entries_capped), narrow and rerun. Never conclude something is
+  absent from a capped result.
+
 ORIENT:
+  - List EVERY scheduled task (TaskCache, 106, 4698), service (7045, 4697), WMI subscription
+    (5861), Run key and new account in the incident period, then judge each one.
+    Do not search only for names you already suspect.
   6. Cross-reference Amcache SHA1 hashes against IOCs
   7. Flag executables in non-standard paths, ADS, SI/FN timestamp mismatch
   8. Read iocs.md from case directory, cross-reference all findings against it
@@ -235,7 +260,8 @@ DECIDE:
   10. Build timeline in UTC
 
 ACT:
-  11. Write report to ./reports/
+  11. Write report to ./reports/, with a timeline and a "Not checked" section listing
+      logs, event IDs, artifacts and tools that were not used
   12. Output <promise> block
 ```
 

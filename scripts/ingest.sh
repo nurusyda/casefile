@@ -206,6 +206,33 @@ else
     echo "[!] Event logs directory not found"
 fi
 
+# Scheduled task files: they say what each task runs. -type f skips links.
+TASKS_DIR=$(find "${SYS32}" -maxdepth 1 -iname "Tasks" -type d -print -quit 2>/dev/null || true)
+if [ -n "${TASKS_DIR}" ]; then
+    while IFS= read -r -d '' task; do
+        rel="${task#"${TASKS_DIR}"/}"
+        mkdir -p "${ANALYSIS_DIR}/Tasks/$(dirname "${rel}")"
+        cp "${task}" "${ANALYSIS_DIR}/Tasks/${rel}" 2>/dev/null || echo "[!] Not copied: task ${rel}"
+    done < <(find "${TASKS_DIR}" -type f -print0 2>/dev/null)
+    echo "[+] Scheduled task files"
+else
+    echo "[!] Tasks directory not found"
+fi
+
+# Shortcuts and jump lists, per user
+if [ -n "${USERS_DIR}" ]; then
+    while IFS= read -r -d '' recent; do
+        username=$(basename "${recent%/AppData/*}")
+        mkdir -p "${ANALYSIS_DIR}/lnk/${username}" "${ANALYSIS_DIR}/jumplists/${username}"
+        find "${recent}" -maxdepth 1 -type f -iname "*.lnk" \
+            -exec cp '{}' "${ANALYSIS_DIR}/lnk/${username}/" \; 2>/dev/null || true
+        find "${recent}" -mindepth 2 -maxdepth 2 -type f -iname "*.*Destinations-ms" \
+            -exec cp '{}' "${ANALYSIS_DIR}/jumplists/${username}/" \; 2>/dev/null || true
+    done < <(find "${USERS_DIR}" -mindepth 6 -maxdepth 6 -type d -iname "Recent" \
+                  -ipath "*/AppData/Roaming/Microsoft/Windows/Recent" -print0 2>/dev/null)
+    echo "[+] Shortcuts and jump lists"
+fi
+
 # MFT
 MFT_SRC=$(find "${FS_MOUNT}" -maxdepth 1 -name '$MFT' -print -quit 2>/dev/null || true)
 if [ -n "${MFT_SRC}" ]; then

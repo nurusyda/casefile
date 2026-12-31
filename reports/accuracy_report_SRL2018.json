@@ -2,11 +2,12 @@
   "generated_at": "2026-05-20",
   "case": "CRIMSON_OSPREY",
   "evidence": "base-rd-01-cdrive.E01",
-  "evidence_sha256": "12a622aa3f0ac78b73f4d4e29c34e0ddb0d0ab40e4b0de6d12f7e7af3ff5fde1",
+  "evidence_sha256": "12a622aa073dbbda3a4983014328a6085c8247ce93fe47fd6ba7483ed9d19aab",
   "examiner": "sansproject",
   "head_commit": "ef74071",
   "tests_passing": 591,
   "notes": [
+    "2026-12-31: evidence_sha256 corrected. The earlier value matched the image in its first 8 characters only. The new value was computed from the image file and matches docs/accuracy_report.md; ewfverify passed.",
     "Run 1 (May 18, before output_dir fix): 62 findings, 224 claims, 221 grounded, 3 ungrounded \u2014 self-corrected to GROUNDED via ralph.sh loop.",
     "Run 2 (May 18, after output_dir fix): 6 findings fresh, 25 claims, 25 grounded.",
     "Tier 2 CSV value verification: fixed May 18 (audit_log() flattens extra dict, grounding.py now reads top-level csv_files). Not yet confirmed with post-fix ralph.sh run.",

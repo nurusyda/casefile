@@ -202,4 +202,9 @@ if attestation_warnings:
     )
 
 print("[grounding] No contradicted or ungrounded claims. ✓", flush=True)
+# 4 = nothing is wrong, but some claims were seen and not proven.
+unproven = sum(r.attested_only for r in results)
+if unproven:
+    print(f"[grounding] {unproven} claim(s) not proven. Signalling one retry.", flush=True)
+    sys.exit(4)
 sys.exit(0)

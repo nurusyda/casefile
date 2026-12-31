@@ -463,6 +463,54 @@ def _is_only_time(value: str) -> bool:
     return bool(_ONLY_TIME.fullmatch(value.strip()))
 
 
+_EMPTY_CELL = re.compile(r"(?:[A-Za-z][\w ]{0,39}[:=]|-+|n/?a|none|null|true|false)", re.IGNORECASE)
+
+
+def _says_nothing(value: str) -> bool:
+    """True for a time, or a label with nothing after it such as 'Path:'."""
+    return _is_only_time(value) or bool(_EMPTY_CELL.fullmatch(value.strip()))
+
+
+# Things a claim sentence can name that the quoted row must also hold.
+_CLAIM_NAMES = [re.compile(p, re.IGNORECASE) for p in (
+    r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)",
+    r"(?<![\w])[0-9a-f]{32,64}(?![\w])",
+    r"(?<![\w$-])[\w$-]+(?:\.[\w$-]+)*\.(?:exe|dll|sys|bat|cmd|ps1|vbs|msi|scr|rar|zip|7z)(?![\w]|\.\w)",
+    r"(?<![\w-])(?:[a-z0-9-]+\.)+(?:com|net|org|info|biz|io|ru|cn)(?![\w-]|\.\w)",
+)]
+
+
+def _claim_names(claim: str) -> list[str]:
+    found = [m.group(0) for rx in _CLAIM_NAMES for m in rx.finditer(claim or "")]
+    return list(dict.fromkeys(name.lower() for name in found))
+
+
+def _contains_pattern(word: str) -> re.Pattern:
+    """Match word inside a cell, but not as a piece of a longer name."""
+    before = r"(?<![A-Za-z0-9_])" if word[:1].isalnum() else ""
+    after = r"(?![A-Za-z0-9_]|\.[A-Za-z0-9_])" if word[-1:].isalnum() else ""
+    return re.compile(before + re.escape(word) + after, re.IGNORECASE)
+
+
+def _name_pattern(name: str) -> re.Pattern:
+    """A claim name on a row, allowing for the memory process-name cut-off.
+
+    Windows keeps only 14 characters of a process name in memory, so a row can
+    say 'longprocessnam' for longprocessname.exe.  Only a whole cell counts.
+    """
+    pattern = _contains_pattern(name)
+    if len(name) <= 14:
+        return pattern
+    return re.compile(rf"{pattern.pattern}|^\s*{re.escape(name[:14])}\s*$", re.IGNORECASE)
+
+
+def _quoted_contains(quote: dict) -> list[str]:
+    """Words a quote says are inside cells of the same row as its exact values."""
+    words = quote.get("contains")
+    words = [words] if isinstance(words, str) else words if isinstance(words, list) else []
+    return [w.strip() for w in words if isinstance(w, str) and w.strip()]
+
+
 # ---------------------------------------------------------------------------
 # _verify_exact_value_in_csv — Tier 2: value verification against CSV output
 # ---------------------------------------------------------------------------
@@ -480,6 +528,9 @@ def _quoted_values(quote: dict) -> list[str]:
 def _verify_exact_value_in_csv(
     csv_files: list[str],
     exact_value: "str | list[str]",
+    contains: "list[str] | tuple" = (),
+    matched: "list[list[str]] | None" = None,
+    names: "list[str] | tuple" = (),
 ) -> tuple[bool, str, bool]:
     """Search csv_files for exact_value (case-insensitive exact field match).
 
@@ -490,6 +541,9 @@ def _verify_exact_value_in_csv(
 
     A list of two or more values must all be cells of one data row, each in its
     own cell; the header row does not count.
+
+    Each word in contains must also appear inside some cell of that same row.
+    The first matching row is appended to matched when a list is given.
 
     Returns (found: bool, note: str, any_read: bool).
     any_read is False when all files were skipped (too large, unreadable,
@@ -507,6 +561,15 @@ def _verify_exact_value_in_csv(
         label, together = f"exact_value {values[0]!r}", ""
     else:
         label, together = f"exact_values {values!r}", " together on one row"
+    patterns = [_contains_pattern(w) for w in contains] + [_name_pattern(n) for n in names]
+    if contains:
+        label, together = f"{label} with {list(contains)!r}", " together on one row"
+
+    def _row_matches(row: list[str]) -> bool:
+        if needles - Counter(cell.strip().lower() for cell in row):
+            return False
+        return all(any(rx.search(cell) for cell in row) for rx in patterns)
+
     read_count = 0  # files actually opened and parsed (excludes skipped)
 
     for csv_path in csv_files:
@@ -543,12 +606,12 @@ def _verify_exact_value_in_csv(
         try:
             with p.open(newline="", encoding="utf-8", errors="replace") as fh:
                 reader = csv.reader(line.replace("\x00", "") for line in fh)
-                if len(values) > 1:
+                if len(values) > 1 or patterns:
                     next(reader, None)  # header names are not evidence
-                field_match = any(
-                    not (needles - Counter(cell.strip().lower() for cell in row))
-                    for row in reader
-                )
+                row_found = next((row for row in reader if _row_matches(row)), None)
+                field_match = row_found is not None
+                if field_match and matched is not None:
+                    matched.append(row_found)
         except (OSError, csv.Error):
             continue  # malformed or unreadable — skip, not counted as read
         read_count += 1
@@ -624,6 +687,16 @@ def validate_evidence_quotes(finding: dict) -> None:
                 f"Finding {finding_id!r} evidence_quotes[{i}]['exact_values'] "
                 "must be a list of two or more non-empty strings."
             )
+        words = quote.get("contains")
+        if words is not None:
+            words = [words] if isinstance(words, str) else words
+            if not isinstance(words, list) or not words or not all(
+                isinstance(w, str) and len(w.strip()) >= 5 for w in words
+            ):
+                raise GroundingSchemaError(
+                    f"Finding {finding_id!r} evidence_quotes[{i}]['contains'] "
+                    "must be a word of 5 or more characters, or a list of them."
+                )
         inv_id = quote.get("invocation_id")
         if inv_id is not None and (
             not isinstance(inv_id, str) or not inv_id.strip()
@@ -664,6 +737,8 @@ def _apply_tier2_csv_check(
     used_inv_id: str | None,
     tool: str,
     base_note: str,
+    contains: "list[str] | tuple" = (),
+    claim: str = "",
 ) -> ClaimVerification:
     """Run Tier 2 CSV check and return a ClaimVerification.
 
@@ -685,18 +760,32 @@ def _apply_tier2_csv_check(
     """
     # csv_files already validated by _should_run_tier2() in caller — use directly
     csv_found, csv_note, any_read = _verify_exact_value_in_csv(
-        csv_files, exact_value
+        csv_files, exact_value, contains
     )
     values = [exact_value] if isinstance(exact_value, str) else exact_value
-    if csv_found and all(_is_only_time(v) for v in values):
+    names = _claim_names(claim)
+    if csv_found and not contains and all(_says_nothing(v) for v in values):
         return ClaimVerification(
             claim_text=display,
             status="ATTESTED_ONLY",
             supporting_invocation_id=used_inv_id,
             note=(
                 f"Tool {tool!r} attested and {csv_note}, but the claim quotes "
-                "only a time, so what happened then was not checked. Add another "
-                "value from the same row with exact_values."
+                "only a time or an empty label, so what happened was not checked. "
+                'Add a value from the same row that says what, or use "contains".'
+            ),
+        )
+    if csv_found and names and not _verify_exact_value_in_csv(
+        csv_files, exact_value, contains, names=names
+    )[0]:
+        return ClaimVerification(
+            claim_text=display,
+            status="ATTESTED_ONLY",
+            supporting_invocation_id=used_inv_id,
+            note=(
+                f"Tool {tool!r} attested and {csv_note}, but the claim names "
+                f"{names} and not all of that is on the row. Quote the row that "
+                "shows it, or take the name out of the claim."
             ),
         )
     if csv_found:
@@ -920,6 +1009,7 @@ def verify_finding_claims(
                     claim_results.append(_apply_tier2_csv_check(
                         entry, tier2_csv, exact_value, display, used_inv_id, tool,
                         base_note=f"field check passed ({field_note})",
+                        contains=_quoted_contains(quote), claim=claim_text,
                     ))
                 else:
                     _f_note = f"Tool attested and field check passed: {field_note}"
@@ -968,6 +1058,7 @@ def verify_finding_claims(
                 claim_results.append(_apply_tier2_csv_check(
                     entry, tier2_csv, exact_value, display, used_inv_id, tool,
                     base_note=f"Tool {tool!r} attested",
+                    contains=_quoted_contains(quote), claim=claim_text,
                 ))
             else:
                 # No exact_value, no csv_files, or csv_files not a list — Tier 1 only

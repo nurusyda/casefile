@@ -87,8 +87,8 @@ For each finding you can: approve, edit, reject, add a note, or skip.
 # Markdown report
 python3 scripts/generate_report.py
 
-# HTML report (dark theme with tabs)
-python3 scripts/generate_html_report.py
+# HTML report (ralph.sh writes it automatically; this rebuilds it)
+CASEFILE_CASE_DIR=~/cases/CASE_NAME venv/bin/python3 scripts/generate_html_report.py
 
 # Update dataset documentation
 python3 scripts/generate_dataset_doc.py

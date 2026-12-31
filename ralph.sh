@@ -32,6 +32,8 @@ CASEFILE_CASE_DIR="${CASEFILE_CASE_DIR:-${CASE_DIR}}"
 CASEFILE_CASE_DIR="$(realpath "${CASEFILE_CASE_DIR}")"
 [ -d "${CASEFILE_CASE_DIR}" ] || { log "ERROR: CASEFILE_CASE_DIR is not a directory: ${CASEFILE_CASE_DIR}"; exit 1; }
 cd "${SCRIPT_DIR}" || { log "ERROR: Cannot cd to ${SCRIPT_DIR}"; exit 1; }
+# Every run, not only a blind one, may touch nothing outside the case folder.
+export CASEFILE_CASE_ROOT="${CASEFILE_CASE_ROOT:-${CASEFILE_CASE_DIR}}"
 
 # ── Dependency check ──
 command -v jq >/dev/null 2>&1 || { log "ERROR: jq is required but not installed. Run: sudo apt-get install jq"; exit 1; }
@@ -89,6 +91,23 @@ save_grounding_snapshot() {
     if [ -f "${findings}" ]; then cp "${findings}" "${HISTORY_DIR}/${label}_findings.json"; fi
 }
 
+# Every run ends with one readable report in the same place. A failure here
+# must not change the result of the run.
+build_report() {
+    local py="${SCRIPT_DIR}/venv/bin/python3"
+    [ -x "${py}" ] || py=python3
+    # Only then: in a normal run AGENT_DIR is the repository itself.
+    if [ "${CASEFILE_BLIND:-0}" = "1" ] && [ -d "${AGENT_DIR}/reports" ]; then
+        # A blind run writes its own notes in a temporary folder; keep them.
+        mkdir -p "${CASEFILE_CASE_DIR}/reports"
+        cp -r "${AGENT_DIR}/reports/." "${CASEFILE_CASE_DIR}/reports/" 2>/dev/null || true
+    fi
+    CASEFILE_CASE_DIR="${CASEFILE_CASE_DIR}" \
+    CLAIM_REPORT="${CASE_DIR}/analysis/claim_accuracy_report.json" \
+    "${py}" "${SCRIPT_DIR}/scripts/generate_html_report.py" \
+        || log "WARNING: the HTML report could not be written."
+}
+
 # A CONFIRMED label with nothing checked behind it must be seen by the examiner.
 warn_unproven() {
     local ids
@@ -99,7 +118,7 @@ warn_unproven() {
 
 # ── Generate .mcp.json with correct CASEFILE_CASE_DIR (jq avoids shell injection) ──
 generate_mcp_json() {
-    jq -n         --arg case_dir "${CASEFILE_CASE_DIR}"         --arg examiner "${CASEFILE_EXAMINER:-casefile}"         --arg script_dir "${SCRIPT_DIR}"         --arg blind "${CASEFILE_BLIND:-0}"         '{
+    jq -n         --arg case_dir "${CASEFILE_CASE_DIR}"         --arg examiner "${CASEFILE_EXAMINER:-casefile}"         --arg script_dir "${SCRIPT_DIR}"         --arg blind "${CASEFILE_BLIND:-0}"         --arg root "${CASEFILE_CASE_ROOT}"         '{
             mcpServers: {
                 casefile: {
                     type: "stdio",
@@ -108,6 +127,7 @@ generate_mcp_json() {
                     cwd: $script_dir,
                     env: {
                         CASEFILE_CASE_DIR: $case_dir,
+                        CASEFILE_CASE_ROOT: $root,
                         CASEFILE_EXAMINER: $examiner,
                         PYTHONPATH: $script_dir
                     }
@@ -205,7 +225,7 @@ if [ "${CASEFILE_BLIND:-0}" = "1" ]; then
     MAX_ITER=$(python3 scripts/read_max_iter.py "$PRD_FILE" 2>/dev/null || echo 25)
     PROMPT_INTRO="Read CLAUDE.md and prd-blind.json. This is a blind run: do not look for indicator files, earlier findings or earlier reports. The evidence is in ${CASEFILE_CASE_DIR}: extracted disk artifacts are in its analysis/ folder, and a memory image, if there is one, is directly inside it."
 else
-    PROMPT_INTRO="Read CLAUDE.md and prd.json. Read ${CASEFILE_CASE_DIR}/iocs.md if it exists — these are IOCs propagated from a prior host investigation, cross-reference all findings against them."
+    PROMPT_INTRO="Read CLAUDE.md and prd.json. Read ${CASEFILE_CASE_DIR}/iocs.md if it exists — these are IOCs propagated from a prior host investigation, cross-reference all findings against them. Write all tool output under ${CASEFILE_CASE_DIR}/analysis/; paths outside the case folder are refused."
 fi
 log "Case dir: ${CASE_DIR}"
 log "Max iterations: ${MAX_ITER}"
@@ -404,8 +424,8 @@ PYEOF
             exit 1
         fi
 
-        if [ "${GROUNDING_EXIT}" -eq 2 ]; then
-            log "GROUNDING FAILURE: ungrounded or contradicted claims detected."
+        if [ "${GROUNDING_EXIT}" -eq 2 ] || [ "${GROUNDING_EXIT}" -eq 4 ]; then
+            log "GROUNDING: claims that are wrong (exit 2) or not proven (exit 4): exit ${GROUNDING_EXIT}."
             log "Feeding correction prompt back to Claude (max 3 correction iterations)..."
 
             # Keep what was checked before and after each correction, so a
@@ -415,7 +435,9 @@ PYEOF
             log "Grounding history: ${HISTORY_DIR}"
 
             CORRECTION_ITER=0
-            while [ "${CORRECTION_ITER}" -lt 3 ] && [ "${GROUNDING_EXIT}" -eq 2 ]; do
+            # Wrong claims get up to 3 rounds; merely unproven ones get 1.
+            while { [ "${GROUNDING_EXIT}" -eq 2 ] && [ "${CORRECTION_ITER}" -lt 3 ]; } \
+                  || { [ "${GROUNDING_EXIT}" -eq 4 ] && [ "${CORRECTION_ITER}" -lt 1 ]; }; do
                 CORRECTION_ITER=$((CORRECTION_ITER + 1))
                 log "Correction iteration ${CORRECTION_ITER}/3..."
                 save_grounding_snapshot "correction_${CORRECTION_ITER}_before"
@@ -461,6 +483,7 @@ PYEOF
                 log "FAILURE: unresolved claims remain after 3 correction iterations."
                 log "Human review required. Findings are NOT certified."
                 warn_unproven
+                build_report
                 log "=== GROUNDING VERIFICATION INCOMPLETE ==="
                 # Exit non-zero: a run that could not ground its own claims has
                 # not succeeded, and a caller reading only the exit code must
@@ -469,12 +492,15 @@ PYEOF
             elif [ "${COMPARE_EXIT}" -ne 0 ]; then
                 log "WARNING: the recheck passed, but claims were WEAKENED rather than corrected."
                 log "This is not a clean self-correction. See ${HISTORY_DIR}/comparison.json"
+            elif [ "${GROUNDING_EXIT}" -eq 4 ]; then
+                log "No claim is wrong, but some are still NOT PROVEN. The report marks them."
             else
                 log "Grounding correction successful after ${CORRECTION_ITER} iteration(s). ✓"
             fi
         fi
 
         warn_unproven
+        build_report
         log "=== GROUNDING VERIFICATION COMPLETE ==="
         exit 0
     fi
@@ -520,6 +546,7 @@ CASE_DIR="${CASE_DIR}" AUDIT_LOG="${CASEFILE_CASE_DIR}/audit/mcp.jsonl" \
     CLAIM_REPORT="${CASE_DIR}/analysis/claim_accuracy_report.json" \
     PYTHONPATH="${SCRIPT_DIR}" python3 "${SCRIPT_DIR}/scripts/grounding_verify.py" || true
 warn_unproven
+build_report
 log "Last output tail:"
 echo "${last_output}" | tail -20 | tee -a "${LOG_FILE}"
 log "Check ${PROGRESS_FILE} for accumulated findings."

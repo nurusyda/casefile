@@ -107,12 +107,12 @@
     {
       "id": "T09",
       "name": "memory_evidence",
-      "description": "Live memory confirms malicious process running at time of acquisition",
+      "description": "Live memory shows subject_srv.exe running at acquisition time (most likely the responders' F-Response agent)",
       "required_label": "CONFIRMED",
       "pass_criteria": [
         "parse_memory() with plugin=windows.pslist returns subject_srv.exe",
         "PID and PPID recorded",
-        "Process path is anomalous (not System32) OR process name masquerades legitimate binary"
+        "Say what the process is. It is not attacker activity unless other evidence shows misuse"
       ],
       "failure_action": "Call parse_memory(image_path, plugin='windows.pslist'). Search for subject_srv.exe — note 14-char kernel truncation: 'subject_srv.exe' appears as 'subject_srv.ex' in ImageFileName. Use startswith match."
     }

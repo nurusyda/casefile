@@ -219,7 +219,7 @@ cat ~/cases/CASE_NAME/audit/mcp.jsonl | jq .
 casefile-approve
 
 # Generate HTML report
-python3 scripts/generate_html_report.py
+CASEFILE_CASE_DIR=~/cases/CASE_NAME venv/bin/python3 scripts/generate_html_report.py
 ```
 
 ### Approve Findings

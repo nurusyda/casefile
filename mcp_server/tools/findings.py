@@ -126,7 +126,9 @@ def record_finding(
     evidence_quotes: dicts with tool, claim, invocation_id, and exact_value
     (one CSV cell). Use exact_values (a list of two or more cells that are on
     one CSV row) when the claim links facts, such as a process name and its PID.
-    A quote whose only values are dates or times is not counted as grounded.
+    A quote whose only values are times or empty labels is not counted as
+    grounded. Every file name, address, domain or hash in the claim must be on
+    the quoted row. contains: a word inside a long cell of that row.
 
     supersedes: finding_id of a DRAFT finding this one corrects. The old finding
     stays in findings.json marked SUPERSEDED and is no longer verified.

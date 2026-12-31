@@ -464,8 +464,9 @@ bash ralph.sh ~/cases/CASE_NAME
 # Review and approve findings (requires TTY + password)
 casefile-approve
 
-# Generate report
-python3 scripts/generate_html_report.py
+# ralph.sh writes <case>/reports/report.html at the end of every run.
+# To rebuild it (for example after approving):
+CASEFILE_CASE_DIR=~/cases/CASE_NAME venv/bin/python3 scripts/generate_html_report.py
 ```
 
 Full setup instructions: [docs/DEPLOY.md](docs/DEPLOY.md).
@@ -480,7 +481,7 @@ lets us enforce architectural anti-hallucination guarantees (registered-tool gat
 read-only evidence paths, TTY-only approval) that a prompt-layer extension cannot
 provide.
 
-CaseFile wraps 23 MCP tools (13 forensic parsers plus correlation, findings, RAG,
+CaseFile wraps 24 MCP tools (13 forensic parsers plus a change list, correlation, findings, RAG,
 and accuracy workflow tools) as typed, structured Python functions. Claude Code
 calls these tools over the MCP protocol — it never sees raw shell output. Every
 tool call is logged to an append-only audit trail. The grounding verifier runs
@@ -499,7 +500,7 @@ flowchart TB
             CL[/"CLAUDE.md<br/>prompt-based laws"/]
         end
 
-        subgraph MCPS["🟢 CaseFile MCP Server — 23 tools"]
+        subgraph MCPS["🟢 CaseFile MCP Server — 24 tools"]
             direction TB
             B[FastMCP entrypoint]
             FP["Forensic parsers ×13<br/>amcache · prefetch · evtx<br/>registry · mft · memory<br/>shellbags · lnk · jumplists<br/>hayabusa · vol_pslist<br/>vol_netscan · usn"]
@@ -574,7 +575,7 @@ fundamentally different approaches:
   architecture, and a browser-based Examiner Portal. Strength is production
   readiness and comprehensive artifact coverage.
 
-CaseFile has 23 MCP-registered tools vs. Valhuntir's broader tool suite. CaseFile
+CaseFile has 24 MCP-registered tools vs. Valhuntir's broader tool suite. CaseFile
 prioritizes anti-hallucination architecture; Valhuntir prioritizes workflow
 completeness. They're different shapes of solution — not head-to-head competitors.
 
@@ -646,7 +647,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 787 tests (1 starts real Claude Code and is skipped by default)
+# 804 tests (1 starts real Claude Code and is skipped by default)
 ```
 
 ---
@@ -656,7 +657,7 @@ pytest tests/ -q
 ```
 casefile/
 ├── mcp_server/
-│   ├── server.py                # FastMCP server — 23 tools registered
+│   ├── server.py                # FastMCP server — 24 tools registered
 │   └── tools/
 │       ├── amcache.py           parse_amcache()
 │       ├── prefetch.py          parse_prefetch()
@@ -683,7 +684,7 @@ casefile/
 │   ├── grounding_verify.py      Post-run grounding check
 │   ├── grounding_recheck.py     Correction loop re-check
 │   ├── grounding_correction_prompt.py  Correction prompt builder
-│   └── generate_html_report.py  Dark-theme HTML report
+│   └── generate_html_report.py  One HTML report per case
 ├── ralph.sh                     Autonomous investigation loop
 ├── setup-sift.sh                One-shot dependency installer
 ├── CLAUDE.md                    Investigation laws for Claude Code
@@ -692,7 +693,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       787 tests
+├── tests/                       804 tests
 └── LICENSE                      MIT
 ```
 

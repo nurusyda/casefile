@@ -111,6 +111,7 @@ from mcp_server.tools.usn import parse_usn_journal
 from mcp_server.tools.vol_pslist import parse_volatility_pslist
 from mcp_server.tools.vol_netscan import parse_volatility_netscan
 from mcp_server.tools.timeline_check import check_timeline_contradictions
+from mcp_server.tools.changes import list_persistence
 from mcp_server.tools.findings import (
     record_finding,
     get_findings,
@@ -211,6 +212,11 @@ the same tool (e.g. parse_event_logs on Security vs System channels).
     hive_dir REQUIRED — directory containing the registry hives
     output_dir OPTIONAL — default: $CASEFILE_CASE_ROOT/analysis/registry_out/
 
+- list_persistence(analysis_dir=..., since=..., until=...)
+    Code lists every service, scheduled task, WMI subscription, start-up entry,
+    new account, group change and remote PowerShell command. Call it early and judge EVERY item, not only
+    names you already suspect. Read not_checked in the result.
+
 - parse_memory(image_path=..., plugin=..., timeout_sec=..., use_cache=...)
     image_path REQUIRED — path to memory image (.img, .raw, .mem, .vmem)
     plugin OPTIONAL — Volatility3 plugin name (default: windows.pslist)
@@ -235,6 +241,12 @@ If a single CSV cell cannot support the claim, do not invent a composite
 string. Either find the supporting cell in a different CSV the tool
 produced, or remove the claim and re-label the finding as INFERRED
 with reasoning in the interpretation field.
+
+Every file name, address, domain or hash named in the claim must be on the
+quoted row. When the deciding cell is long (a script block), quote one other
+whole cell in exact_values and give the word in "contains":
+  {"exact_values": ["1/2/2020 3:04:05 PM"], "contains": "example.test"}
+An empty label such as "Path:" proves nothing and is not counted.
 
 A quote whose only values are dates or times is NOT counted as grounded. Add
 another value from the same CSV row, using exact_values.
@@ -283,6 +295,7 @@ _TOOL_DEFS: list[tuple[Any, str | None]] = [
     (parse_volatility_netscan,   None),
     (parse_usn_journal,          None),
     (check_timeline_contradictions, None),
+    (list_persistence, "changes_out"),
 ]
 
 for _tool_fn, _subdir in _TOOL_DEFS:
