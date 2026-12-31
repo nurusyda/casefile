@@ -41,6 +41,7 @@ Design principles (must not violate):
 from __future__ import annotations
 
 import csv
+import functools
 import json
 import os
 import re
@@ -477,12 +478,66 @@ _CLAIM_NAMES = [re.compile(p, re.IGNORECASE) for p in (
     r"(?<![\w])[0-9a-f]{32,64}(?![\w])",
     r"(?<![\w$-])[\w$-]+(?:\.[\w$-]+)*\.(?:exe|dll|sys|bat|cmd|ps1|vbs|msi|scr|rar|zip|7z)(?![\w]|\.\w)",
     r"(?<![\w-])(?:[a-z0-9-]+\.)+(?:com|net|org|info|biz|io|ru|cn)(?![\w-]|\.\w)",
+    # DOMAIN\account, but not the first two parts of a folder such as Temp\Tools
+    r"(?<![\w\\:.$-])(?!(?:windows|system32|syswow64|temp|users|programdata|appdata|local|"
+    r"roaming|microsoft|software|system|currentversion|services)\\)"
+    r"[a-z0-9-]{2,}\\([a-z0-9._$-]{2,}[a-z0-9$])(?![\w\\])",
+    r"(?<![\w\\:.$])\\([a-z0-9_-][a-z0-9_.-]{2,}[a-z0-9])(?![\w\\])",       # \TaskName
+    r'"([^"\n]{4,80})"',
+    r"`([^`\n]{4,80})`",
+    r"(?<!\w)'([^'\n]{4,80})'(?!\w)",
 )]
+
+# Account names too ordinary to treat as a claim that someone did something.
+_GENERIC_ACCOUNTS = {"system", "local", "service", "network", "local service", "network service",
+                     "administrator", "admin", "guest", "user", "users", "default",
+                     "anonymous logon", "window manager", "not found", "unknown"}
+_ACCOUNT_COLUMNS = {"username", "account", "author"}
 
 
 def _claim_names(claim: str) -> list[str]:
-    found = [m.group(0) for rx in _CLAIM_NAMES for m in rx.finditer(claim or "")]
-    return list(dict.fromkeys(name.lower() for name in found))
+    found = [m.group(m.lastindex or 0) for rx in _CLAIM_NAMES for m in rx.finditer(claim or "")]
+    return list(dict.fromkeys(name.strip().lower() for name in found if name.strip()))
+
+
+@functools.lru_cache(maxsize=64)
+def _accounts_in(csv_path: str, _mtime: int, _size: int) -> frozenset:
+    """Account names appearing in a parser CSV's account columns."""
+    names = set()
+    try:
+        with open(csv_path, newline="", encoding="utf-8-sig", errors="replace") as fh:
+            reader = csv.reader(line.replace("\x00", "") for line in fh)
+            header = next(reader, [])
+            wanted = [i for i, h in enumerate(header) if h.strip().lower() in _ACCOUNT_COLUMNS]
+            if not wanted:
+                return frozenset()
+            for row in reader:
+                for i in wanted:
+                    if i < len(row):
+                        name = re.sub(r"\s*\(S-1-[\d-]+\)\s*$", "", row[i]).rsplit("\\", 1)[-1]
+                        name = name.strip().lower()
+                        if len(name) >= 3 and name not in _GENERIC_ACCOUNTS:
+                            names.add(name)
+    except (OSError, csv.Error):
+        return frozenset()
+    return frozenset(names)
+
+
+def _claimed_accounts(claim: str, csv_files: list[str]) -> list[str]:
+    """Accounts the evidence knows about that the claim names, with or without domain."""
+    found = []
+    root = os.environ.get("CASEFILE_CASE_ROOT")
+    for path in csv_files:
+        try:
+            if root:
+                Path(path).resolve().relative_to(Path(root).resolve())
+            stat = os.stat(path)
+        except (OSError, ValueError):
+            continue
+        if stat.st_size <= _MAX_CSV_BYTES:
+            found += [a for a in _accounts_in(path, stat.st_mtime_ns, stat.st_size)
+                      if _contains_pattern(a).search(claim or "")]
+    return sorted(set(found))
 
 
 def _contains_pattern(word: str) -> re.Pattern:
@@ -763,7 +818,7 @@ def _apply_tier2_csv_check(
         csv_files, exact_value, contains
     )
     values = [exact_value] if isinstance(exact_value, str) else exact_value
-    names = _claim_names(claim)
+    names = list(dict.fromkeys(_claim_names(claim) + _claimed_accounts(claim, csv_files)))
     if csv_found and not contains and all(_says_nothing(v) for v in values):
         return ClaimVerification(
             claim_text=display,

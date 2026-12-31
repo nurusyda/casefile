@@ -2,7 +2,10 @@
 # ingest.sh — Mount a Windows disk image and extract forensic artifacts for CaseFile
 #
 # Usage:
-#   bash scripts/ingest.sh <evidence.E01> <case_name>
+#   bash scripts/ingest.sh <evidence.E01 | disk.raw> <case_name>
+#
+# CASEFILE_BLIND=1 leaves out prd.json, findings.json and timeline.json, which
+# a blind run refuses to start with.
 #
 # Example:
 #   bash scripts/ingest.sh /path/to/suspect.E01 INCIDENT-2026-001
@@ -62,30 +65,40 @@ echo "${E01_PATH}" > "${CASE_DIR}/source.txt"
 echo "[*] Computing SHA-256 (may take several minutes on large images)..."
 sha256sum "${E01_PATH}" > "${CASE_DIR}/source.sha256" 2>/dev/null || echo "[!] SHA-256 skipped"
 
-# ── Mount E01 ────────────────────────────────────────────────────────────────
+# ── Mount E01 (a raw disk needs no mounting step) ─────────────────────────────
+case "${E01_PATH,,}" in
+    *.raw|*.dd) IMAGE="${E01_PATH}" ;;
+    *)          IMAGE="${EWF_MOUNT}/ewf1" ;;
+esac
 mkdir -p "${EWF_MOUNT}" "${FS_MOUNT}"
 
 if ! sudo -n true 2>/dev/null; then
     echo "[!] WARNING: sudo may require a password for mount/umount"
 fi
-echo "[*] Mounting E01 with ewfmount..."
-if ! ewfmount "${E01_PATH}" "${EWF_MOUNT}" 2>/dev/null; then
-    echo "ERROR: ewfmount failed. Is the file a valid E01?"
-    rmdir "${EWF_MOUNT}" "${FS_MOUNT}" 2>/dev/null || true
-    exit 1
+if [ "${IMAGE}" != "${E01_PATH}" ]; then
+    echo "[*] Mounting E01 with ewfmount..."
+    if ! ewfmount "${E01_PATH}" "${EWF_MOUNT}" 2>/dev/null; then
+        echo "ERROR: ewfmount failed. Is the file a valid E01?"
+        rmdir "${EWF_MOUNT}" "${FS_MOUNT}" 2>/dev/null || true
+        exit 1
+    fi
+    echo "[+] E01 mounted at ${EWF_MOUNT}"
 fi
-echo "[+] E01 mounted at ${EWF_MOUNT}"
 
 # ── Detect partition layout ───────────────────────────────────────────────────
 echo "[*] Detecting partition layout..."
 BYTE_OFFSET=0
+SECTOR=""
 
 if command -v mmls &>/dev/null; then
-    SECTOR=$(mmls "${EWF_MOUNT}/ewf1" 2>/dev/null \
+    # The LARGEST one: a small reserved or recovery partition often comes first.
+    SECTOR=$(mmls "${IMAGE}" 2>/dev/null \
         | grep -i "NTFS\|Basic data" \
-        | awk '{print $3}' \
-        | sort -n | head -1 || true)
+        | awk '{print $5, $3}' \
+        | sort -rn | head -1 | awk '{print $2}' || true)
     if [ -n "${SECTOR}" ]; then
+        # mmls pads with zeros, which bash would otherwise read as octal.
+        SECTOR=$((10#${SECTOR}))
         BYTE_OFFSET=$(( SECTOR * 512 ))
         echo "[+] Partition at sector ${SECTOR} (offset ${BYTE_OFFSET} bytes)"
     else
@@ -97,9 +110,9 @@ fi
 
 echo "[*] Mounting filesystem at ${FS_MOUNT}..."
 if ! sudo mount -o ro,loop,offset=${BYTE_OFFSET},noatime \
-        "${EWF_MOUNT}/ewf1" "${FS_MOUNT}" 2>/dev/null; then
+        "${IMAGE}" "${FS_MOUNT}" 2>/dev/null; then
     echo "ERROR: Failed to mount filesystem."
-    echo "Try: sudo mount -o ro,loop,offset=<bytes> ${EWF_MOUNT}/ewf1 ${FS_MOUNT}"
+    echo "Try: sudo mount -o ro,loop,offset=<bytes> ${IMAGE} ${FS_MOUNT}"
     fusermount -u "${EWF_MOUNT}" 2>/dev/null || true
     exit 1
 fi
@@ -175,7 +188,7 @@ else
 fi
 
 # Amcache
-APPCOMPAT=$(find "${WIN}" -maxdepth 3 -iname "Programs" -path "*/AppCompat/*" \
+APPCOMPAT=$(find "${WIN}" -maxdepth 3 -iname "Programs" -ipath "*/AppCompat/*" \
     -type d -print -quit 2>/dev/null || true)
 if [ -n "${APPCOMPAT}" ]; then
     extract_iname "${APPCOMPAT}" "Amcache.hve"      "${ANALYSIS_DIR}/Amcache.hve"      "Amcache.hve"
@@ -233,13 +246,59 @@ if [ -n "${USERS_DIR}" ]; then
     echo "[+] Shortcuts and jump lists"
 fi
 
+# Start-up folders: anything in them runs at logon. Times are kept.
+STARTUP_REL="Microsoft/Windows/Start Menu/Programs/Startup"
+while IFS= read -r -d '' folder; do
+    case "${folder,,}" in
+        */programdata/*) owner="AllUsers" ;;
+        *)               owner=$(basename "${folder%/AppData/*}") ;;
+    esac
+    mkdir -p "${ANALYSIS_DIR}/Startup/${owner}"
+    find "${folder}" -maxdepth 1 -type f \
+        -exec cp --preserve=timestamps '{}' "${ANALYSIS_DIR}/Startup/${owner}/" \; 2>/dev/null || true
+done < <(find "${FS_MOUNT}" -maxdepth 9 -type d -iname "Startup" \
+              -ipath "*/${STARTUP_REL}" -print0 2>/dev/null)
+mkdir -p "${ANALYSIS_DIR}/Startup"
+echo "[+] Start-up folders"
+
+# WMI database: permanent subscriptions live here.
+WMI_DB=$(find "${SYS32}" -maxdepth 3 -type f -iname "OBJECTS.DATA" \
+    -ipath "*/wbem/Repository/*" -print -quit 2>/dev/null || true)
+if [ -n "${WMI_DB}" ] && cp "${WMI_DB}" "${ANALYSIS_DIR}/OBJECTS.DATA" 2>/dev/null; then
+    echo "[+] WMI database"
+else
+    echo "[!] WMI database not found"
+fi
+
+# File change journal ($UsnJrnl:$J). The mount hides it; Sleuth Kit reads it.
+# 11 is the NTFS folder $Extend. -h leaves out the empty start of the journal.
+USN_ID=""
+if command -v fls &>/dev/null && command -v icat &>/dev/null; then
+    USN_ID=$(fls -f ntfs -o "${SECTOR:-0}" "${IMAGE}" 11 2>/dev/null \
+        | awk '/\$UsnJrnl:\$J$/ {sub(":$", "", $2); print $2; exit}' || true)
+fi
+if [ -n "${USN_ID}" ] \
+        && icat -h -f ntfs -o "${SECTOR:-0}" "${IMAGE}" "${USN_ID}" > "${ANALYSIS_DIR}/UsnJrnl_J" 2>/dev/null \
+        && [ -s "${ANALYSIS_DIR}/UsnJrnl_J" ]; then
+    echo "[+] File change journal ($(du -sh "${ANALYSIS_DIR}/UsnJrnl_J" | cut -f1))"
+else
+    rm -f "${ANALYSIS_DIR}/UsnJrnl_J"
+    echo "[!] File change journal not found"
+fi
+
 # MFT
 MFT_SRC=$(find "${FS_MOUNT}" -maxdepth 1 -name '$MFT' -print -quit 2>/dev/null || true)
 if [ -n "${MFT_SRC}" ]; then
     sudo cp --no-preserve=ownership "${MFT_SRC}" "${ANALYSIS_DIR}/MFT" 2>/dev/null
     sudo chmod a+r "${ANALYSIS_DIR}/MFT"
     echo "[+] MFT ($(du -sh "${ANALYSIS_DIR}/MFT" | cut -f1))"
+elif command -v icat &>/dev/null \
+        && icat -f ntfs -o "${SECTOR:-0}" "${IMAGE}" 0 > "${ANALYSIS_DIR}/MFT" 2>/dev/null \
+        && [ -s "${ANALYSIS_DIR}/MFT" ]; then
+    # The mount hides NTFS system files; Sleuth Kit reads entry 0 directly.
+    echo "[+] MFT, read with icat ($(du -sh "${ANALYSIS_DIR}/MFT" | cut -f1))"
 else
+    rm -f "${ANALYSIS_DIR}/MFT"
     echo "[!] \$MFT not found"
 fi
 
@@ -254,10 +313,13 @@ rmdir "${EWF_MOUNT}" "${FS_MOUNT}" 2>/dev/null || true
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "${SCRIPT_DIR}")"
 
-[ ! -f "${CASE_DIR}/prd.json" ] && [ -f "${REPO_ROOT}/prd.json" ] && \
-    cp "${REPO_ROOT}/prd.json" "${CASE_DIR}/prd.json" && echo "[+] prd.json copied"
-[ ! -f "${CASE_DIR}/findings.json" ] && echo '{"findings":[]}' > "${CASE_DIR}/findings.json"
-[ ! -f "${CASE_DIR}/timeline.json" ] && echo '[]' > "${CASE_DIR}/timeline.json"
+if [ "${CASEFILE_BLIND:-0}" != "1" ]; then
+    if [ ! -f "${CASE_DIR}/prd.json" ] && [ -f "${REPO_ROOT}/prd.json" ]; then
+        cp "${REPO_ROOT}/prd.json" "${CASE_DIR}/prd.json" && echo "[+] prd.json copied"
+    fi
+    [ -f "${CASE_DIR}/findings.json" ] || echo '{"findings":[]}' > "${CASE_DIR}/findings.json"
+    [ -f "${CASE_DIR}/timeline.json" ] || echo '[]' > "${CASE_DIR}/timeline.json"
+fi
 
 # ── Ready ─────────────────────────────────────────────────────────────────────
 echo ""

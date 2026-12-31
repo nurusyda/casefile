@@ -110,6 +110,12 @@ DEFAULT_EVENT_IDS = [
     4698,   # Scheduled task created (Security log)
     4720,   # Account created
     4732,   # Account added to a local group
+    1,      # Sysmon: process created
+    8,      # Sysmon: thread created in another process
+    19,     # Sysmon: WMI event filter
+    20,     # Sysmon: WMI event consumer
+    21,     # Sysmon: WMI filter bound to consumer
+    25,     # Sysmon: process image tampered with
 ]
 
 # Event IDs that are HIGH CONFIDENCE indicators of malicious activity

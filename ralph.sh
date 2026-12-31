@@ -102,6 +102,11 @@ build_report() {
         mkdir -p "${CASEFILE_CASE_DIR}/reports"
         cp -r "${AGENT_DIR}/reports/." "${CASEFILE_CASE_DIR}/reports/" 2>/dev/null || true
     fi
+    # A second AI argues against each finding. It costs one more model call.
+    if [ "${CASEFILE_SECOND_OPINION:-1}" != "0" ]; then
+        CASEFILE_CASE_DIR="${CASEFILE_CASE_DIR}" "${py}" "${SCRIPT_DIR}/scripts/second_opinion.py" \
+            || log "WARNING: no second opinion was obtained."
+    fi
     CASEFILE_CASE_DIR="${CASEFILE_CASE_DIR}" \
     CLAIM_REPORT="${CASE_DIR}/analysis/claim_accuracy_report.json" \
     "${py}" "${SCRIPT_DIR}/scripts/generate_html_report.py" \

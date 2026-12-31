@@ -2,21 +2,25 @@
 list_persistence — list everything that was created or set to start, by code.
 
 An investigation that only searches for names it already suspects misses the
-rest.  This reads the event logs, the registry hives and the extracted task
-files and lists every service, scheduled task, WMI subscription, start-up entry,
-new account, group change and remote PowerShell command that does more than
-read.  It makes no judgement about which are bad.
+rest.  This reads the event logs (including Sysmon), the registry hives, the
+task files, the start-up folders and the WMI database and lists every service,
+scheduled task, WMI subscription, start-up entry, new account, group change,
+persistence command and remote PowerShell command that does more than read.
+It also runs the Sigma rules (Hayabusa) and lists their serious warnings.
+The list itself makes no judgement about which entries are bad.
 """
 from __future__ import annotations
 
 import csv
+import html
 import json
 import re
 import time
 import uuid
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Iterator, Optional
 
 from mcp_server.tools._shared import (
     PathConfinementError,
@@ -24,17 +28,24 @@ from mcp_server.tools._shared import (
     audit_log,
 )
 from mcp_server.tools.event_logs import parse_event_logs
+from mcp_server.tools.hayabusa import parse_hayabusa
 from mcp_server.tools.registry import parse_registry
 
 TOOL_NAME = "PersistenceChanges"
-PERSISTENCE_EVENT_IDS = [106, 4103, 4697, 4698, 4720, 4728, 4732, 5861, 7045]
+# 1, 11, 13 and 19-21 are Sysmon's numbers.
+PERSISTENCE_EVENT_IDS = [1, 11, 13, 19, 20, 21, 106, 4103, 4688, 4697, 4698, 4720,
+                         4728, 4732, 5861, 7045]
 COLUMNS = ["time_utc", "kind", "name", "account", "runs", "count",
            "last_time_utc", "source", "source_file"]
 _MAX_RETURNED = 300
 _MAX_TASK_BYTES = 1024 * 1024
+_MAX_WMI_BYTES = 300 * 1024 * 1024
 _HIVES = ("SYSTEM", "SOFTWARE")
 # Event IDs are only unique per provider: other components also write 106.
+_SYSMON = "Microsoft-Windows-Sysmon"
 _PROVIDERS = {
+    **{eid: _SYSMON for eid in ("1", "11", "13", "19", "20", "21")},
+    "4688": "Microsoft-Windows-Security-Auditing",
     "106": "Microsoft-Windows-TaskScheduler",
     "4103": "Microsoft-Windows-PowerShell",
     "4697": "Microsoft-Windows-Security-Auditing",
@@ -47,10 +58,10 @@ _PROVIDERS = {
 }
 
 
-def _read_csv(path: Path) -> list[dict[str, str]]:
+def _read_csv(path: Path) -> Iterator[dict[str, str]]:
     csv.field_size_limit(10**9)
     with path.open(encoding="utf-8-sig", errors="replace", newline="") as fh:
-        return list(csv.DictReader(line.replace("\x00", "") for line in fh))
+        yield from csv.DictReader(line.replace("\x00", "") for line in fh)
 
 
 def _strip(value: Optional[str], prefix: str) -> str:
@@ -86,6 +97,84 @@ def _ps_parameters(payload: str, command: str) -> str:
         return ""
 
 
+# Registry places that make something start, as Sysinternals Autoruns lists them.
+_AUTORUN_KEYS = re.compile("|".join((
+    r"\\CurrentVersion\\(Run|RunOnce|RunOnceEx|RunServices|Policies\\Explorer\\Run)\\[^\\]+$",
+    r"\\Services\\[^\\]+\\(ImagePath|(Parameters\\)?ServiceDll)$",
+    r"\\Winlogon\\(Shell|Userinit|Notify\\.+)$",
+    r"\\(Image File Execution Options|SilentProcessExit)\\[^\\]+\\(Debugger|GlobalFlag|MonitorProcess)$",
+    r"\\Session Manager\\BootExecute$",
+    r"\\AppInit_DLLs$",
+    r"\\AppCertDlls\\",
+    r"\\(User )?Shell Folders\\(Common )?Startup$",
+    r"\\Environment\\UserInitMprLogonScript$",
+    r"\\Control\\Lsa\\(Security|Authentication|Notification) Packages$",
+    r"^HKU\\.*Classes\\CLSID\\.+\\(InprocServer32|LocalServer32)(\\\(Default\))?$",
+)), re.IGNORECASE)
+
+# Command lines that create something which stays.
+_PERSISTENCE_COMMAND = re.compile("|".join((
+    r"\bschtasks(\.exe)?\b.*\s/create\b",
+    r"\bsc(\.exe)?\"?\s+(\\\\\S+\s+)?(create|config)\s",
+    r"\bnet1?(\.exe)?\"?\s+(user|localgroup|group)\b.*\s/add\b",
+    r"\breg(\.exe)?\"?\s+add\b.*\\(Run|RunOnce|Winlogon|Image File Execution Options|Services)\b",
+    r"\bwmic\b.*\bprocess\s+call\s+create\b",
+    r"\bbitsadmin\b.*/setnotifycmdline\b",
+    r"\b(New-Service|Register-ScheduledTask|Register-WmiEvent)\b",
+    r"\bmofcomp(\.exe)?\b",
+)), re.IGNORECASE)
+
+_STARTUP_DIR = "\\start menu\\programs\\startup\\"
+
+
+def _payload(row: dict[str, str]) -> dict[str, str]:
+    """The named fields of an event's Payload, or {} if it cannot be read."""
+    try:
+        data = json.loads(row.get("Payload") or "")["EventData"]["Data"]
+        data = data if isinstance(data, list) else [data]
+        return {d["@Name"]: str(d.get("#text", "")) for d in data if "@Name" in d}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _detailed(eid: str, row: dict[str, str]) -> Optional[tuple[str, str, str, str]]:
+    """(kind, name, account, runs) from a Sysmon or process-creation event."""
+    d = _payload(row)
+    user = d.get("User") or d.get("SubjectUserName") or row.get("UserName") or ""
+    if eid in ("1", "4688"):
+        command = d.get("CommandLine", "")
+        if not _PERSISTENCE_COMMAND.search(command):
+            return None
+        program = d.get("Image") or d.get("NewProcessName") or command.split()[0]
+        return "command that sets something to stay", program.rsplit("\\", 1)[-1], user, command
+    if eid == "11":
+        target = d.get("TargetFilename", "")
+        if _STARTUP_DIR not in target.lower() or target.lower().endswith("desktop.ini"):
+            return None
+        return "start-up folder file", target, user, d.get("Image", "")
+    if eid == "13":
+        target = d.get("TargetObject", "")
+        if not _AUTORUN_KEYS.search(target):
+            return None
+        return "autorun registry value", target, user, d.get("Details", "")
+    runs = d.get("Query") or d.get("Destination") or d.get("Consumer") or ""
+    name = d.get("Name") or d.get("Filter") or d.get("Consumer") or "unnamed"
+    return "WMI subscription", _wmi_text(name), user, _wmi_text(runs)
+
+
+def _wmi_text(value: str) -> str:
+    """Sysmon quotes WMI values, and names a binding's ends by their full path."""
+    named = re.search(r'\.Name=\\?"([^"\\]+)', value)
+    return (named.group(1) if named else value.strip().strip('"')).strip()
+
+
+def _task_command(xml_text: str) -> str:
+    """What a task runs, from the XML inside event 4698."""
+    text = html.unescape(xml_text)
+    found = [re.search(rf"<{tag}>(.*?)</{tag}>", text, re.DOTALL) for tag in ("Command", "Arguments")]
+    return " ".join(m.group(1).strip() for m in found if m)
+
+
 def _item(time_utc: str, kind: str, name: str, account: str = "", runs: str = "",
           source: str = "", source_file: str = "") -> dict[str, str]:
     return {"time_utc": (time_utc or "").strip(), "kind": kind, "name": name.strip(),
@@ -93,7 +182,7 @@ def _item(time_utc: str, kind: str, name: str, account: str = "", runs: str = ""
             "source": source, "source_file": source_file}
 
 
-def _from_events(rows: list[dict[str, str]], source_file: str) -> tuple[list[dict[str, str]], int]:
+def _from_events(rows: Iterable[dict[str, str]], source_file: str) -> tuple[list[dict[str, str]], int]:
     """Items from the event rows, and how many remote reading commands were skipped."""
     items, skipped = [], 0
     for r in rows:
@@ -102,7 +191,12 @@ def _from_events(rows: list[dict[str, str]], source_file: str) -> tuple[list[dic
             continue
         p1, p2, p3 = (r.get(f"PayloadData{i}") or "" for i in (1, 2, 3))
         user, exe = r.get("UserName") or "", r.get("ExecutableInfo") or ""
-        if eid == "4103":
+        if _PROVIDERS[eid] == _SYSMON or eid == "4688":
+            detail = _detailed(eid, r)
+            if not detail:
+                continue
+            found = detail
+        elif eid == "4103":
             # wsmprovhost hosts a session opened from another computer.
             command = _strip(p1, "Command Name:")
             if "wsmprovhost.exe" not in p2.lower() or not command:
@@ -115,7 +209,9 @@ def _from_events(rows: list[dict[str, str]], source_file: str) -> tuple[list[dic
         elif eid == "106":
             found = ("scheduled task created", _strip(p1, "Task:"), user, exe)
         elif eid == "4698":
-            found = ("scheduled task created", _strip(p1, "Task:"), user, exe or p2)
+            name = _strip(_strip(p1, "TaskName:"), "Task:")
+            command = _task_command(_payload(r).get("TaskContent", ""))
+            found = ("scheduled task created", name, user, command or exe or p2)
         elif eid == "7045":
             found = ("service installed", _strip(p1, "Name:"), _strip(p3, "Account:"), exe)
         elif eid == "4697":
@@ -138,7 +234,7 @@ def _from_events(rows: list[dict[str, str]], source_file: str) -> tuple[list[dic
 def _from_registry(out_dir: Path) -> list[dict[str, str]]:
     items = []
     for path in sorted(out_dir.rglob("*.csv")):
-        rows = _read_csv(path)
+        rows = list(_read_csv(path))
         if not rows:
             continue
         columns = rows[0].keys()
@@ -187,6 +283,63 @@ def _from_task_files(tasks_dir: Path) -> tuple[list[dict[str, str]], list[str]]:
     return items, unread
 
 
+def _from_startup(startup_dir: Path) -> list[dict[str, str]]:
+    items = []
+    for path in sorted(startup_dir.rglob("*")):
+        if path.is_symlink() or not path.is_file() or path.name.lower() == "desktop.ini":
+            continue
+        when = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+        items.append(_item(when.strftime("%Y-%m-%d %H:%M:%S"), "start-up folder file",
+                           "\\".join(path.relative_to(startup_dir).parts), "", "",
+                           "start-up folder, file modified time", str(path)))
+    return items
+
+
+_WMI_CONSUMER = re.compile(rb'(\w*EventConsumer)\.Name="([^"\x00\r\n]{1,200})"')
+_WMI_FILTER = re.compile(rb'__EventFilter\.Name="([^"\x00\r\n]{1,200})"')
+
+
+def _from_wmi(path: Path) -> list[dict[str, str]]:
+    """Names of bound consumers and filters found as text in OBJECTS.DATA.
+
+    A text search, so it has no times and can include deleted entries.
+    """
+    _enforce_case_root(path)
+    if path.stat().st_size > _MAX_WMI_BYTES:
+        raise ValueError("too large")
+    data = path.read_bytes()
+    found = {(m.group(2), m.group(1)) for m in _WMI_CONSUMER.finditer(data)}
+    found |= {(m.group(1), b"__EventFilter") for m in _WMI_FILTER.finditer(data)}
+    return [_item("", "WMI subscription (database)", name.decode("utf-8", "replace"), "",
+                  cls.decode("ascii", "replace"), "WMI database text", str(path))
+            for name, cls in sorted(found)]
+
+
+def _rule_warnings(evtx_dir: Path, out_csv: Path) -> tuple[list[dict[str, Any]], int]:
+    """One row per serious Sigma rule, and how many medium warnings there were."""
+    parse_hayabusa(str(evtx_dir), output_path=str(out_csv), min_level="medium")
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    medium = 0
+    for r in _read_csv(out_csv):
+        level = (r.get("Level") or "").strip().lower()
+        medium += level in ("med", "medium")
+        if level not in ("high", "crit", "critical"):
+            continue
+        word = "critical" if level.startswith("crit") else "high"
+        when = (r.get("Timestamp") or "").split(" +")[0].strip()
+        key = (word, (r.get("RuleTitle") or "").strip())
+        row = groups.get(key)
+        if row is None:
+            groups[key] = {**_item(when, f"rule warning ({word})", key[1], "",
+                                   r.get("Details") or "", "Sigma rule", str(out_csv)),
+                           "count": 1, "last_time_utc": when}
+        else:
+            row["count"] += 1
+            row["time_utc"] = min(row["time_utc"], when)
+            row["last_time_utc"] = max(row["last_time_utc"], when)
+    return sorted(groups.values(), key=lambda i: i["time_utc"]), medium
+
+
 def _merge(items: list[dict[str, str]]) -> list[dict[str, Any]]:
     """One row per thing, with how often and from when to when."""
     merged: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -219,13 +372,14 @@ def list_persistence(
     until: Optional[str] = None,
 ) -> dict[str, Any]:
     """List every service, scheduled task, WMI subscription, start-up entry,
-    new account, group change and remote PowerShell command that does more than
-    read, without judging any of them.
+    new account, group change, persistence command and remote PowerShell command
+    that does more than read, plus the serious Sigma rule warnings.
 
-    Judge every item returned. Do not only look for names you already suspect.
+    Judge every item and every rule warning returned. Do not only look for names
+    you already suspect.
 
     analysis_dir: the case's analysis folder (holds evtx/, the SYSTEM and
-    SOFTWARE hives, and Tasks/). output_dir: where the CSV is written.
+    SOFTWARE hives, Tasks/, Startup/ and OBJECTS.DATA). output_dir: where the CSV is written.
     since, until: optional "YYYY-MM-DD" or "YYYY-MM-DD HH:MM:SS" limits, UTC.
 
     To cite an item, quote cells from one row of the CSV with tool
@@ -254,6 +408,7 @@ def list_persistence(
 
     run_dir = out_dir / invocation_id
     items: list[dict[str, str]] = []
+    warnings: list[dict[str, Any]] = []
     not_checked: list[str] = []
 
     evtx_dir = source_dir / "evtx"
@@ -264,13 +419,31 @@ def list_persistence(
             not_checked.append(f"event logs: {result['error']}")
         else:
             skipped = 0
+            sysmon = False
+
+            def _seen(rows):
+                nonlocal sysmon
+                for row in rows:
+                    sysmon = sysmon or (row.get("Provider") or "") == _SYSMON
+                    yield row
+
             for path in sorted((run_dir / "evtx").rglob("*.csv")):
-                found, reading = _from_events(_read_csv(path), str(path))
+                found, reading = _from_events(_seen(_read_csv(path)), str(path))
                 items += found
                 skipped += reading
             if skipped:
                 not_checked.append(f"{skipped} remote PowerShell records that only read data or "
                                    "set up a session are left out")
+            if not sysmon:
+                not_checked.append("no Sysmon events were found, so registry and file writes "
+                                   "by programs are not recorded in these logs")
+        try:
+            warnings, medium = _rule_warnings(evtx_dir, run_dir / "hayabusa.csv")
+            if medium:
+                not_checked.append(f"{medium} medium-level rule warnings are not listed here; "
+                                   f"they are in {run_dir / 'hayabusa.csv'}")
+        except Exception as exc:  # the scanner is optional; the list must still be made
+            not_checked.append(f"Sigma rules were not run: {exc}")
     else:
         not_checked.append("event logs: no .evtx files in the evtx folder")
 
@@ -291,6 +464,21 @@ def list_persistence(
     else:
         not_checked.append("task files were not extracted, so what scheduled tasks run is unknown")
 
+    startup_dir = source_dir / "Startup"
+    if startup_dir.is_dir():
+        items += _from_startup(startup_dir)
+    else:
+        not_checked.append("start-up folders were not extracted")
+
+    wmi = source_dir / "OBJECTS.DATA"
+    if wmi.is_file():
+        try:
+            items += _from_wmi(wmi)
+        except (OSError, ValueError) as exc:
+            not_checked.append(f"WMI database: {exc}")
+    else:
+        not_checked.append("the WMI database (OBJECTS.DATA) was not extracted")
+
     merged = _merge([i for i in items if i["name"] or i["runs"]])
     listed = [i for i in merged if _in_window(i, since, until)]
     # Windows' own tasks number in the hundreds. Keep those inside a window the
@@ -304,8 +492,8 @@ def list_persistence(
                                "give since= to include those in the period")
     not_checked.append("PowerShell run on the computer itself and script blocks (4104) "
                        "are not listed")
-    not_checked.append("WMI repository, drivers loaded without a service event, and "
-                       "start-up folders are not read")
+    not_checked.append("drivers loaded without a service event are not listed")
+    warnings = [w for w in warnings if _in_window(w, since, until)]
 
     csv_file: Optional[Path] = out_dir / f"changes_{invocation_id}.csv"
     try:
@@ -313,7 +501,7 @@ def list_persistence(
         with csv_file.open("w", newline="", encoding="utf-8", errors="replace") as fh:
             writer = csv.DictWriter(fh, fieldnames=COLUMNS)
             writer.writeheader()
-            writer.writerows(listed)
+            writer.writerows(listed + warnings)
     except OSError as exc:
         not_checked.append(f"the CSV could not be written: {exc}")
         csv_file = None
@@ -326,6 +514,8 @@ def list_persistence(
         "total": len(listed),
         "items": listed[:_MAX_RETURNED],
         "items_capped": len(listed) > _MAX_RETURNED,
+        "rule_warnings": [{k: v for k, v in w.items() if k != "source_file"}
+                          for w in warnings[:_MAX_RETURNED]],
         "not_checked": not_checked,
         "csv_file": str(csv_file) if csv_file else None,
     }

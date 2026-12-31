@@ -20,6 +20,13 @@ from pathlib import Path
 if "--version" in sys.argv:
     sys.exit("fake")
 prompt = sys.stdin.read()
+if prompt.startswith("SECOND OPINION"):
+    Path(os.environ["CASEFILE_CASE_DIR"], "review_call.json").write_text(
+        json.dumps({"args": sys.argv[1:], "prompt": prompt, "cwd": os.getcwd()}))
+    print('Here it is: [{"id": "F-casefile-002", "verdict": "innocent explanation possible",'
+          ' "innocent_explanation": "<b>a test tool</b>", "check": "ask the owner"},'
+          ' {"id": "F-invented", "verdict": "holds"}]')
+    sys.exit()
 sys.path.insert(0, os.environ["REPO"])
 from mcp_server.tools.findings import record_finding
 
@@ -122,6 +129,20 @@ def test_every_run_is_locked_to_its_case_folder(tmp_path):
     config = json.loads((tmp_path / "repo" / ".mcp.json").read_text(encoding="utf-8"))
     env = config["mcpServers"]["casefile"]["env"]
     assert env["CASEFILE_CASE_ROOT"] == env["CASEFILE_CASE_DIR"] == str(tmp_path / "case")
+
+
+def test_a_second_ai_reviews_the_findings_with_no_tools(tmp_path):
+    run, history = _run(tmp_path, "fix")
+    case = tmp_path / "case"
+    call = json.loads((case / "review_call.json").read_text(encoding="utf-8"))
+    assert call["args"][call["args"].index("--tools") + 1] == ""
+    assert not Path(call["cwd"]).is_relative_to(case)
+    assert "madeup_a.exe" in call["prompt"] and "Evidence row (p.csv)" in call["prompt"]
+    saved = json.loads((case / "analysis" / "second_opinion.json").read_text(encoding="utf-8"))
+    assert [r["id"] for r in saved["reviews"]] == ["F-casefile-002"]   # invented id dropped
+    page = (case / "reports" / "report.html").read_text(encoding="utf-8")
+    assert "second opinion: innocent explanation possible" in page
+    assert "&lt;b&gt;a test tool" in page and "<b>a test" not in page
 
 
 def test_every_run_ends_with_one_report(tmp_path):

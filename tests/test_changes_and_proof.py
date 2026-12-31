@@ -71,6 +71,28 @@ def test_a_process_name_cut_off_by_memory_still_counts(tmp_path):
     assert _status(table, "otherprocessname.exe is PID 4321", values) == "ATTESTED_ONLY"
 
 
+@pytest.fixture
+def who(tmp_path):
+    return _csv(tmp_path / "who.csv", [
+        {"TimeCreated": "2020-01-02 03:00:00", "UserName": "dom\\alice", "Task": "\\NightJob"},
+        {"TimeCreated": "2020-01-02 04:00:00", "UserName": "dom\\bobby", "Task": "\\Other Job"},
+    ])
+
+
+@pytest.mark.parametrize("claim, status", [
+    ("alice made a task", "GROUNDED"),
+    ("dom\\alice made \\NightJob", "GROUNDED"),
+    ("bobby made a task", "ATTESTED_ONLY"),
+    ("dom\\bobby made a task", "ATTESTED_ONLY"),
+    ("the task \\Updater was made", "ATTESTED_ONLY"),
+    ("the task 'Other Job' was made", "ATTESTED_ONLY"),
+    ("the account's task was made by the system", "GROUNDED"),
+    ("a file under Temp\\Tools was made", "GROUNDED"),        # a folder, not an account
+])
+def test_accounts_tasks_and_quoted_text_must_be_on_the_row(who, claim, status):
+    assert _status(who, claim, ["2020-01-02 03:00:00", "\\NightJob"]) == status
+
+
 def test_contains_does_not_match_inside_a_longer_name(tmp_path):
     table = _csv(tmp_path / "t.csv", [{"a": "2020-01-02 03:04:05", "b": "C:\\x\\sample.exe.bak"}])
     assert grounding._verify_exact_value_in_csv([table], ["2020-01-02 03:04:05"], ["sample.exe"])[0] is False
@@ -144,6 +166,18 @@ def case(tmp_path, monkeypatch):
         ])
         return {"error": None}
 
+    def fake_hayabusa(evtx_dir, output_path, min_level):
+        _csv(Path(output_path), [
+            {"Timestamp": "2020-01-02 07:00:00.000 +00:00", "RuleTitle": "Made-up Rule",
+             "Level": "high", "Details": "Cmdline: sample.exe"},
+            {"Timestamp": "2020-01-02 08:00:00.000 +00:00", "RuleTitle": "Made-up Rule",
+             "Level": "high", "Details": "Cmdline: sample.exe -x"},
+            {"Timestamp": "2020-01-02 09:00:00.000 +00:00", "RuleTitle": "Quieter Rule",
+             "Level": "med", "Details": ""},
+        ])
+        return {}
+
+    monkeypatch.setattr(changes, "parse_hayabusa", fake_hayabusa)
     monkeypatch.setattr(changes, "parse_event_logs", fake_events)
     monkeypatch.setattr(changes, "parse_registry", fake_registry)
     return analysis
@@ -215,3 +249,98 @@ def test_report_escapes_evidence_and_loads_nothing(case):
     assert "2020-01-02T03:00:00Z" in page
     assert "Nightly Job" in page          # listed by code, though no finding names it
     assert "never read: Prefetch" in page
+
+
+# ── Sysmon, start-up folders, WMI database, rule warnings ────────────────────
+
+def _event(eid, provider, **fields):
+    return {**_ROW, "TimeCreated": "2020-01-02 03:00:00", "EventId": eid, "Provider": provider,
+            "Payload": json.dumps({"EventData": {"Data": [
+                {"@Name": k, "#text": v} for k, v in fields.items()]}})}
+
+
+def _names(rows):
+    return [(i["kind"], i["name"]) for i in changes._from_events(rows, "f")[0]]
+
+
+@pytest.mark.parametrize("target, listed", [
+    ("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater", True),
+    ("HKLM\\System\\CurrentControlSet\\Services\\demo\\ImagePath", True),
+    ("HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Shell", True),
+    ("HKU\\S-1-5-21-1\\Software\\Classes\\CLSID\\{0}\\InprocServer32\\(Default)", True),
+    ("HKLM\\SOFTWARE\\Vendor\\Settings\\Theme", False),
+])
+def test_sysmon_registry_writes_to_autorun_places_are_listed(target, listed):
+    rows = [_event("13", "Microsoft-Windows-Sysmon", TargetObject=target, Details="x.exe")]
+    assert bool(_names(rows)) is listed
+
+
+@pytest.mark.parametrize("command, listed", [
+    ("schtasks.exe /create /tn demo /tr x.exe", True),
+    ("sc.exe create demo binPath= x.exe", True),
+    ("net user someone Passw0rd /add", True),
+    ('reg add HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run /v a /d x', True),
+    ("schtasks.exe /query", False),
+    ("net user", False),
+    ("notepad.exe notes.txt", False),
+])
+def test_commands_that_make_something_stay_are_listed(command, listed):
+    for eid, provider in (("1", "Microsoft-Windows-Sysmon"),
+                          ("4688", "Microsoft-Windows-Security-Auditing")):
+        rows = [_event(eid, provider, CommandLine=command, Image="C:\\x\\tool.exe")]
+        assert bool(_names(rows)) is listed
+
+
+def test_task_event_gives_the_name_and_what_it_runs():
+    xml = "&lt;Task&gt;&lt;Command&gt;cmd.exe&lt;/Command&gt;&lt;Arguments&gt;/c x.bat&lt;/Arguments&gt;&lt;/Task&gt;"
+    row = {**_event("4698", "Microsoft-Windows-Security-Auditing", TaskContent=xml),
+           "PayloadData1": "TaskName: \\Demo"}
+    item = changes._from_events([row], "f")[0][0]
+    assert (item["name"], item["runs"]) == ("\\Demo", "cmd.exe /c x.bat")
+
+
+def test_wmi_values_are_unquoted_and_bindings_named():
+    rows = [_event("20", "Microsoft-Windows-Sysmon", Name=' "demo"', Destination=' "cmd /c x"'),
+            _event("21", "Microsoft-Windows-Sysmon",
+                   Filter='"\\\\.\\ROOT\\subscription:__EventFilter.Name=\\"trigger\\""')]
+    assert [(i["name"]) for i in changes._from_events(rows, "f")[0]] == ["demo", "trigger"]
+
+
+def test_a_com_settings_value_is_not_an_autorun():
+    rows = [_event("13", "Microsoft-Windows-Sysmon", Details="Apartment",
+                   TargetObject="HKU\\S-1-5-21-1_CLASSES\\CLSID\\{0}\\InprocServer32\\ThreadingModel")]
+    assert _names(rows) == []
+
+
+def test_sysmon_startup_file_and_wmi_are_listed():
+    startup = "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\StartUp\\a.lnk"
+    rows = [_event("11", "Microsoft-Windows-Sysmon", TargetFilename=startup),
+            _event("20", "Microsoft-Windows-Sysmon", Name='"demo"', Destination='"cmd /c x"'),
+            _event("13", "Another-Provider", TargetObject="HKLM\\x\\CurrentVersion\\Run\\a")]
+    assert _names(rows) == [("start-up folder file", startup), ("WMI subscription", "demo")]
+
+
+def test_startup_folder_wmi_database_and_rule_warnings(case):
+    startup = case / "Startup" / "AllUsers" / "tool.lnk"
+    startup.parent.mkdir(parents=True)
+    startup.write_bytes(b"x")
+    (case / "OBJECTS.DATA").write_bytes(
+        b'\x00__EventFilter.Name="demoFilter"\x00CommandLineEventConsumer.Name="demoConsumer"\x00')
+    result = changes.list_persistence(str(case))
+    kinds = {(i["kind"], i["name"]) for i in result["items"]}
+    assert ("start-up folder file", "AllUsers\\tool.lnk") in kinds
+    assert ("WMI subscription (database)", "demoFilter") in kinds
+    assert ("WMI subscription (database)", "demoConsumer") in kinds
+    assert [(w["name"], w["count"]) for w in result["rule_warnings"]] == [("Made-up Rule", 2)]
+    assert any("1 medium-level" in n for n in result["not_checked"])
+    assert grounding._verify_exact_value_in_csv(
+        [result["csv_file"]], ["Made-up Rule", "rule warning (high)"])[0]
+
+
+def test_report_shows_rule_warnings_apart(case):
+    root = case.parent
+    (root / "findings.json").write_text("[]", encoding="utf-8")
+    page = report.build(root).read_text(encoding="utf-8")
+    section = page.split("rule scanner, run by code")[1].split("Everything created")[0]
+    assert "Made-up Rule" in section
+    assert "Made-up Rule" not in page.split("Everything created")[1]

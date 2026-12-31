@@ -467,6 +467,13 @@ casefile-approve
 # ralph.sh writes <case>/reports/report.html at the end of every run.
 # To rebuild it (for example after approving):
 CASEFILE_CASE_DIR=~/cases/CASE_NAME venv/bin/python3 scripts/generate_html_report.py
+
+# ralph.sh also asks a second AI (no tools) to argue against each finding.
+# It costs one more model call; set CASEFILE_SECOND_OPINION=0 to skip it.
+
+# What is new since an earlier list, or what two computers share (no AI):
+python3 scripts/compare_changes.py diff BEFORE.csv AFTER.csv
+python3 scripts/compare_changes.py link ~/cases/PC1 ~/cases/PC2
 ```
 
 Full setup instructions: [docs/DEPLOY.md](docs/DEPLOY.md).
@@ -647,7 +654,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 804 tests (1 starts real Claude Code and is skipped by default)
+# 839 tests (1 starts real Claude Code and is skipped by default)
 ```
 
 ---
@@ -693,7 +700,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       804 tests
+├── tests/                       839 tests
 └── LICENSE                      MIT
 ```
 

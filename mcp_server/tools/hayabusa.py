@@ -97,6 +97,7 @@ def _run_hayabusa(evtx_dir: str, output_path: Path) -> tuple[int, str, str]:
         "--rules", RULES_DIR,
         "--rules-config", RULES_CONFIG,
         "--output", str(output_path),
+        "--UTC",          # without it, times are printed in this machine's zone
         "--no-wizard",
         "--quiet",
         "--clobber",

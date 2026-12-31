@@ -103,8 +103,8 @@ def _table(headers, rows) -> str:
     return f'<div class="scroll"><table><tr>{head}</tr>{body}</table></div>'
 
 
-def _evidence_row(quote: dict, audit: dict) -> str:
-    """The row a proven quote was found on, column by column."""
+def _matched_row(quote: dict, audit: dict) -> tuple[str, list] | None:
+    """(file name, [(column, cell)]) for the row holding a quote's values."""
     values = _quoted_values(quote)
     entry = audit.get(quote.get("invocation_id") or "", {})
     for path in entry.get("csv_files") or []:
@@ -117,13 +117,21 @@ def _evidence_row(quote: dict, audit: dict) -> str:
                 header = next(csv.reader(fh), [])
         except (OSError, csv.Error):
             header = []
-        cells = [(name, cell[:2000]) for name, cell in zip(header, matched[0]) if cell.strip()]
-        return (f"<details><summary>evidence row, from {escape(Path(path).name)}</summary>"
-                f"{_table(['column', 'value'], cells)}</details>")
-    return ""
+        cells = [(name, cell) for name, cell in zip(header, matched[0]) if cell.strip()]
+        return Path(path).name, cells
+    return None
 
 
-def _finding_html(finding: dict, checked: dict, audit: dict) -> str:
+def _evidence_row(quote: dict, audit: dict) -> str:
+    """The row a proven quote was found on, column by column."""
+    row = _matched_row(quote, audit)
+    if not row:
+        return ""
+    return (f"<details><summary>evidence row, from {escape(row[0])}</summary>"
+            f"{_table(['column', 'value'], [(n, c[:2000]) for n, c in row[1]])}</details>")
+
+
+def _finding_html(finding: dict, checked: dict, audit: dict, review: dict) -> str:
     quotes = finding.get("evidence_quotes") or []
     claims = checked.get("claims") or []
     if len(claims) != len(quotes):
@@ -137,6 +145,13 @@ def _finding_html(finding: dict, checked: dict, audit: dict) -> str:
         lines.append(f'<p><span class="tag {css}">{label}</span> {escape(text)}</p>{proof}')
     if not claims:
         lines.append('<p class="mid">No claim of this finding has been checked.</p>')
+    if review:
+        css = {"holds": "ok", "evidence does not show this": "bad"}.get(review.get("verdict"), "mid")
+        lines.append(
+            f'<p><span class="tag {css}">second opinion: {escape(review.get("verdict", ""))}</span> '
+            f'<span class="mut">(another AI, not checked by code)</span><br>'
+            f'{escape(review.get("innocent_explanation", ""))}<br>'
+            f'<span class="mut">What would settle it: {escape(review.get("check", ""))}</span></p>')
     return (
         f'<article><h3>{escape(str(finding.get("id", "")))}: {escape(str(finding.get("title", "")))}</h3>'
         f'<p><span class="tag">{escape(str(finding.get("confidence", "")))}</span> '
@@ -173,6 +188,8 @@ def build(case: Path) -> Path:
     claim_path = Path(os.environ.get("CLAIM_REPORT") or analysis / "claim_accuracy_report.json")
     accuracy = _load(claim_path, {})
     checked = {f.get("finding_id"): f for f in accuracy.get("findings", [])}
+    opinion = _load(analysis / "second_opinion.json", {})
+    reviews = {r.get("id"): r for r in opinion.get("reviews", [])}
     audit = _audit(case / "audit" / "mcp.jsonl")
 
     # Read what the investigation ran BEFORE the change list adds its own calls.
@@ -181,7 +198,10 @@ def build(case: Path) -> Path:
            and not any("changes_out" in str(p) for p in e.get("csv_files") or [])]
     not_checked = [f"the investigation never read: {what}" for tool, what in _SOURCES.items()
                    if not any(name.startswith(tool) for name in ran)]
-    changes = _changes(analysis, not_checked)
+    everything = _changes(analysis, not_checked)
+    changes = [c for c in everything if not c["kind"].startswith("rule warning")]
+    warnings = [(c["time_utc"], c["last_time_utc"], c["kind"][14:-1], c["name"], c["count"], c["runs"][:300])
+                for c in everything if c["kind"].startswith("rule warning")]
     audit = _audit(case / "audit" / "mcp.jsonl")
 
     events = sorted(
@@ -196,6 +216,10 @@ def build(case: Path) -> Path:
     else:
         summary = "the claims have not been checked"
         not_checked.append("claim check: no claim report, so nothing below is verified")
+
+    if findings and any(f.get("id") not in reviews for f in findings):
+        not_checked.append(f"second opinion: {sum(f.get('id') not in reviews for f in findings)} "
+                           "finding(s) were not reviewed by a second AI")
 
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     listed = [(c["time_utc"], c["kind"], c["name"], c["account"], c["runs"], c["count"], c["source"])
@@ -215,7 +239,11 @@ It does not mean the interpretation is right.</p>
 <h2>Timeline written by the investigation</h2>
 {_table(["time", "event", "label", "source"], events) if events else '<p class="mid">No timeline events were recorded.</p>'}
 <h2>Findings</h2>
-{"".join(_finding_html(f, checked.get(f.get("id"), {}), audit) for f in findings) or '<p class="mid">No findings.</p>'}
+{"".join(_finding_html(f, checked.get(f.get("id"), {}), audit, reviews.get(f.get("id"), {}))
+                   for f in findings) or '<p class="mid">No findings.</p>'}
+<h2>Warnings from the rule scanner, run by code</h2>
+<p class="mut">{len(warnings)} serious rules matched. A warning is a pattern, not a verdict.</p>
+{_table(["first seen", "last seen", "level", "rule", "times", "example"], warnings) if warnings else '<p class="mid">None, or the scanner did not run. See "Not checked".</p>'}
 <h2>Everything created or set to start, listed by code</h2>
 <p class="mut">{len(changes)} entries, oldest first. Nothing here is judged: most are normal.</p>
 {_table(["time", "kind", "name", "account", "runs", "times", "source"], listed) if listed else '<p class="mid">No list.</p>'}
