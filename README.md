@@ -471,6 +471,12 @@ CASEFILE_CASE_DIR=~/cases/CASE_NAME venv/bin/python3 scripts/generate_html_repor
 # The report also lists, by code, what the computer did to other computers:
 # logons with a given account, commands naming another computer, Remote Desktop.
 
+# ralph.sh then has the AI answer every group on those lists: bad, normal or
+# unknown, with a reason. The report shows any item left unanswered.
+# A few more model calls; set CASEFILE_GROUP_ANSWERS=0 to skip. By hand, run it
+# before the report:
+CASEFILE_CASE_DIR=~/cases/CASE_NAME venv/bin/python3 scripts/group_answers.py
+
 # ralph.sh also asks a second AI (no tools) to argue against each finding.
 # It costs one more model call; set CASEFILE_SECOND_OPINION=0 to skip it.
 
@@ -657,7 +663,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 844 tests (1 starts real Claude Code and is skipped by default)
+# 852 tests (1 starts real Claude Code and is skipped by default)
 ```
 
 ---
@@ -703,7 +709,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       844 tests
+├── tests/                       852 tests
 └── LICENSE                      MIT
 ```
 

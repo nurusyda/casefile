@@ -102,6 +102,12 @@ build_report() {
         mkdir -p "${CASEFILE_CASE_DIR}/reports"
         cp -r "${AGENT_DIR}/reports/." "${CASEFILE_CASE_DIR}/reports/" 2>/dev/null || true
     fi
+    # The AI answers for every group on the code-made lists; code asks again for
+    # any it skips, and the report shows what is still unanswered.
+    if [ "${CASEFILE_GROUP_ANSWERS:-1}" != "0" ]; then
+        CASEFILE_CASE_DIR="${CASEFILE_CASE_DIR}" "${py}" "${SCRIPT_DIR}/scripts/group_answers.py" \
+            || log "WARNING: the lists were not answered."
+    fi
     # A second AI argues against each finding. It costs one more model call.
     if [ "${CASEFILE_SECOND_OPINION:-1}" != "0" ]; then
         CASEFILE_CASE_DIR="${CASEFILE_CASE_DIR}" "${py}" "${SCRIPT_DIR}/scripts/second_opinion.py" \

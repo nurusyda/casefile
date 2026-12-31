@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from mcp_server.tools.changes import list_persistence  # noqa: E402
+from mcp_server.tools.groups import answered, group_rows  # noqa: E402
 from mcp_server.tools.grounding import (  # noqa: E402
     _quoted_contains,
     _quoted_values,
@@ -176,6 +177,41 @@ def _changes(analysis: Path, not_checked: list[str]) -> list[dict]:
         return list(csv.DictReader(fh))
 
 
+def _group_sections(everything: list[dict], saved, not_checked: list[str]) -> str:
+    """The AI's answer for each group, and every item it did not answer."""
+    groups = group_rows(everything)
+    if not groups:
+        return ""
+    answers = answered(groups, saved)
+    order = {"bad": 0, "NOT ANSWERED": 1, "unknown": 2, "normal": 3}
+    table, missed = [], []
+    for group in groups:
+        item = answers.get(group["id"], {})
+        answer, reason = item.get("answer", "NOT ANSWERED"), str(item.get("reason", ""))
+        rows = group["rows"]
+        if item and item.get("seen", len(rows)) < len(rows):
+            reason += f" (the AI saw {item['seen']} of {len(rows)} entries)"
+        names = ", ".join(dict.fromkeys(r["name"] for r in rows))
+        table.append((answer, group["id"], group["section"], rows[0]["kind"], names[:200],
+                      len(rows), reason))
+        if not item:
+            missed += [(group["id"], r["kind"], r["time_utc"], r["name"], r["account"], r["runs"][:300])
+                       for r in rows]
+    table.sort(key=lambda row: order[row[0]])
+    counts = {word: sum(row[0] == word for row in table) for word in order}
+    left = counts["NOT ANSWERED"]
+    if left:
+        not_checked.append(f"{left} group(s) on the code-made lists were not answered by the AI")
+    missing = (_table(["group", "kind", "time", "name", "account", "runs"], missed) if missed
+               else "<p>None: every group was answered.</p>")
+    return (f"<h2>Items the AI did not answer</h2>{missing}"
+            "<h2>The AI's answer for each group on the code-made lists</h2>"
+            f'<p class="mut">{len(table)} groups: {counts["bad"]} bad, {counts["unknown"]} unknown, '
+            f'{counts["normal"]} normal, {left} not answered. An answer is an AI\'s opinion, '
+            "not checked by code.</p>"
+            + _table(["answer", "group", "list", "kind", "name", "items", "reason"], table))
+
+
 def build(case: Path) -> Path:
     findings = _load(case / "findings.json", None)
     if findings is None:
@@ -205,6 +241,7 @@ def build(case: Path) -> Path:
     warnings = [(c["time_utc"], c["last_time_utc"], c["kind"][14:-1], c["name"], c["count"], c["runs"][:300])
                 for c in everything if c["kind"].startswith("rule warning")]
     audit = _audit(case / "audit" / "mcp.jsonl")
+    group_html = _group_sections(everything, _load(analysis / "group_answers.json", {}), not_checked)
 
     events = sorted(
         ((e.get("timestamp") or e.get("timestamp_utc") or "", e.get("description", ""),
@@ -240,6 +277,7 @@ def build(case: Path) -> Path:
 It does not mean the interpretation is right.</p>
 <h2>Timeline written by the investigation</h2>
 {_table(["time", "event", "label", "source"], events) if events else '<p class="mid">No timeline events were recorded.</p>'}
+{group_html}
 <h2>Findings</h2>
 {"".join(_finding_html(f, checked.get(f.get("id"), {}), audit, reviews.get(f.get("id"), {}))
                    for f in findings) or '<p class="mid">No findings.</p>'}
