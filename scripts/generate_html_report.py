@@ -3,7 +3,7 @@
 
 Writes <case>/reports/report.html with the timeline, the findings and the rows
 that prove them, everything code found that was created or set to start, and
-what was not checked.
+what was not checked. It also lists what the computer did to other computers.
 
 Usage:
     CASEFILE_CASE_DIR=<case> python3 scripts/generate_html_report.py
@@ -199,7 +199,9 @@ def build(case: Path) -> Path:
     not_checked = [f"the investigation never read: {what}" for tool, what in _SOURCES.items()
                    if not any(name.startswith(tool) for name in ran)]
     everything = _changes(analysis, not_checked)
-    changes = [c for c in everything if not c["kind"].startswith("rule warning")]
+    changes = [c for c in everything if not c["kind"].startswith(("rule warning", "outbound: "))]
+    others = [(f'{c["name"]} ({c["address"]})' if c["address"] else c["name"], c["time_utc"], c["last_time_utc"], c["kind"][10:], c["account"], c["runs"],
+               c["count"]) for c in everything if c["kind"].startswith("outbound: ")]
     warnings = [(c["time_utc"], c["last_time_utc"], c["kind"][14:-1], c["name"], c["count"], c["runs"][:300])
                 for c in everything if c["kind"].startswith("rule warning")]
     audit = _audit(case / "audit" / "mcp.jsonl")
@@ -241,6 +243,9 @@ It does not mean the interpretation is right.</p>
 <h2>Findings</h2>
 {"".join(_finding_html(f, checked.get(f.get("id"), {}), audit, reviews.get(f.get("id"), {}))
                    for f in findings) or '<p class="mid">No findings.</p>'}
+<h2>What this computer did to other computers, listed by code</h2>
+<p class="mut">{len(others)} entries, grouped by computer. Nothing here is judged: mail and administration are in it too.</p>
+{_table(["computer", "first seen", "last seen", "how", "account", "command or program", "times"], others[:_MAX_LISTED]) if others else '<p class="mid">None recorded. See "Not checked".</p>'}
 <h2>Warnings from the rule scanner, run by code</h2>
 <p class="mut">{len(warnings)} serious rules matched. A warning is a pattern, not a verdict.</p>
 {_table(["first seen", "last seen", "level", "rule", "times", "example"], warnings) if warnings else '<p class="mid">None, or the scanner did not run. See "Not checked".</p>'}

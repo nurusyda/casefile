@@ -215,8 +215,10 @@ the same tool (e.g. parse_event_logs on Security vs System channels).
 - list_persistence(analysis_dir=..., since=..., until=...)
     Code lists every service, scheduled task, WMI subscription, start-up entry,
     new account, group change, persistence command and remote PowerShell
-    command, and the serious Sigma rule warnings. Call it early and judge EVERY item, not only
-    names you already suspect. Read not_checked in the result.
+    command, and the serious Sigma rule warnings. Its "outbound" part lists every
+    other computer this one logged on to or sent commands to. Call it early and judge
+    EVERY item and EVERY outbound computer, not only names you already suspect.
+    Read not_checked in the result.
 
 - parse_memory(image_path=..., plugin=..., timeout_sec=..., use_cache=...)
     image_path REQUIRED — path to memory image (.img, .raw, .mem, .vmem)

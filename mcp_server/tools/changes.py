@@ -6,7 +6,8 @@ rest.  This reads the event logs (including Sysmon), the registry hives, the
 task files, the start-up folders and the WMI database and lists every service,
 scheduled task, WMI subscription, start-up entry, new account, group change,
 persistence command and remote PowerShell command that does more than read.
-It also runs the Sigma rules (Hayabusa) and lists their serious warnings.
+It also runs the Sigma rules (Hayabusa) and lists their serious warnings, and
+what this computer did to other computers (outbound.py).
 The list itself makes no judgement about which entries are bad.
 """
 from __future__ import annotations
@@ -29,13 +30,16 @@ from mcp_server.tools._shared import (
 )
 from mcp_server.tools.event_logs import parse_event_logs
 from mcp_server.tools.hayabusa import parse_hayabusa
+from mcp_server.tools.outbound import EVENT_IDS as OUTBOUND_EVENT_IDS
+from mcp_server.tools.outbound import Outbound
+from mcp_server.tools.outbound import payload as _payload
 from mcp_server.tools.registry import parse_registry
 
 TOOL_NAME = "PersistenceChanges"
 # 1, 11, 13 and 19-21 are Sysmon's numbers.
 PERSISTENCE_EVENT_IDS = [1, 11, 13, 19, 20, 21, 106, 4103, 4688, 4697, 4698, 4720,
                          4728, 4732, 5861, 7045]
-COLUMNS = ["time_utc", "kind", "name", "account", "runs", "count",
+COLUMNS = ["time_utc", "kind", "name", "address", "account", "runs", "count",
            "last_time_utc", "source", "source_file"]
 _MAX_RETURNED = 300
 _MAX_TASK_BYTES = 1024 * 1024
@@ -125,16 +129,6 @@ _PERSISTENCE_COMMAND = re.compile("|".join((
 )), re.IGNORECASE)
 
 _STARTUP_DIR = "\\start menu\\programs\\startup\\"
-
-
-def _payload(row: dict[str, str]) -> dict[str, str]:
-    """The named fields of an event's Payload, or {} if it cannot be read."""
-    try:
-        data = json.loads(row.get("Payload") or "")["EventData"]["Data"]
-        data = data if isinstance(data, list) else [data]
-        return {d["@Name"]: str(d.get("#text", "")) for d in data if "@Name" in d}
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return {}
 
 
 def _detailed(eid: str, row: dict[str, str]) -> Optional[tuple[str, str, str, str]]:
@@ -373,10 +367,11 @@ def list_persistence(
 ) -> dict[str, Any]:
     """List every service, scheduled task, WMI subscription, start-up entry,
     new account, group change, persistence command and remote PowerShell command
-    that does more than read, plus the serious Sigma rule warnings.
+    that does more than read, plus the serious Sigma rule warnings, plus
+    "outbound": every other computer this one logged on to or sent commands to.
 
-    Judge every item and every rule warning returned. Do not only look for names
-    you already suspect.
+    Judge every item, every rule warning and every outbound computer returned.
+    Do not only look for names you already suspect.
 
     analysis_dir: the case's analysis folder (holds evtx/, the SYSTEM and
     SOFTWARE hives, Tasks/, Startup/ and OBJECTS.DATA). output_dir: where the CSV is written.
@@ -404,16 +399,18 @@ def list_persistence(
     except (PathConfinementError, ValueError) as exc:
         _log(1, 0, str(exc))
         return {"invocation_id": invocation_id, "tool": TOOL_NAME, "error": str(exc),
-                "total": 0, "items": [], "not_checked": [], "csv_file": None}
+                "total": 0, "items": [], "outbound": [], "not_checked": [], "csv_file": None}
 
     run_dir = out_dir / invocation_id
     items: list[dict[str, str]] = []
     warnings: list[dict[str, Any]] = []
+    outbound = Outbound()
     not_checked: list[str] = []
 
     evtx_dir = source_dir / "evtx"
     if evtx_dir.is_dir() and any(evtx_dir.glob("*.evtx")):
-        result = parse_event_logs(str(evtx_dir), event_ids=PERSISTENCE_EVENT_IDS,
+        event_ids = sorted(set(PERSISTENCE_EVENT_IDS + OUTBOUND_EVENT_IDS))
+        result = parse_event_logs(str(evtx_dir), event_ids=event_ids,
                                   output_dir=str(run_dir / "evtx"), include_all=True)
         if result.get("error"):
             not_checked.append(f"event logs: {result['error']}")
@@ -421,14 +418,15 @@ def list_persistence(
             skipped = 0
             sysmon = False
 
-            def _seen(rows):
+            def _seen(rows, source_file):
                 nonlocal sysmon
                 for row in rows:
                     sysmon = sysmon or (row.get("Provider") or "") == _SYSMON
+                    outbound.add(row, source_file)
                     yield row
 
             for path in sorted((run_dir / "evtx").rglob("*.csv")):
-                found, reading = _from_events(_seen(_read_csv(path)), str(path))
+                found, reading = _from_events(_seen(_read_csv(path), str(path)), str(path))
                 items += found
                 skipped += reading
             if skipped:
@@ -494,6 +492,9 @@ def list_persistence(
                        "are not listed")
     not_checked.append("drivers loaded without a service event are not listed")
     warnings = [w for w in warnings if _in_window(w, since, until)]
+    others = [o for o in outbound.rows() if _in_window(o, since, until)]
+    not_checked.append("outbound: only what event logs record is listed. A file copy with the "
+                       "logged-on account, or a connection seen only in memory or a firewall, is not")
 
     csv_file: Optional[Path] = out_dir / f"changes_{invocation_id}.csv"
     try:
@@ -501,7 +502,7 @@ def list_persistence(
         with csv_file.open("w", newline="", encoding="utf-8", errors="replace") as fh:
             writer = csv.DictWriter(fh, fieldnames=COLUMNS)
             writer.writeheader()
-            writer.writerows(listed + warnings)
+            writer.writerows(listed + warnings + others)
     except OSError as exc:
         not_checked.append(f"the CSV could not be written: {exc}")
         csv_file = None
@@ -512,7 +513,12 @@ def list_persistence(
         "tool": TOOL_NAME,
         "error": None,
         "total": len(listed),
-        "items": listed[:_MAX_RETURNED],
+        "outbound": [{k: v for k, v in o.items() if k != "source_file"}
+                     for o in others[:_MAX_RETURNED]],
+        "outbound_capped": len(others) > _MAX_RETURNED,
+        # File paths are long and only the CSV needs them: a reply that is too
+        # big reaches the AI as a file, which it may only skim.
+        "items": [{k: v for k, v in i.items() if k != "source_file"} for i in listed[:_MAX_RETURNED]],
         "items_capped": len(listed) > _MAX_RETURNED,
         "rule_warnings": [{k: v for k, v in w.items() if k != "source_file"}
                           for w in warnings[:_MAX_RETURNED]],

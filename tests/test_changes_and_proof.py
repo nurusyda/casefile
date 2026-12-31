@@ -344,3 +344,25 @@ def test_report_shows_rule_warnings_apart(case):
     section = page.split("rule scanner, run by code")[1].split("Everything created")[0]
     assert "Made-up Rule" in section
     assert "Made-up Rule" not in page.split("Everything created")[1]
+
+
+def test_outbound_rows_reach_the_result_the_csv_and_the_report(case, monkeypatch):
+    def fake_events(evtx_path, event_ids, output_dir, include_all):
+        _csv(Path(output_dir) / "events.csv", [{
+            "EventId": "1024", "Provider": "Microsoft-Windows-TerminalServices-ClientActiveXCore",
+            "TimeCreated": "2020-01-02 03:00:00", "Computer": "pc1.example.org",
+            "UserId": "S-1-5-21-1", "UserName": "",
+            "Payload": '{"EventData":{"Data":[{"@Name":"Value","#text":"farbox"}]}}'}])
+        return {"error": None}
+
+    monkeypatch.setattr(changes, "parse_event_logs", fake_events)
+    result = changes.list_persistence(str(case))
+    assert [o["name"] for o in result["outbound"]] == ["farbox"]
+    assert not any("source_file" in row for row in result["outbound"] + result["items"])
+    assert grounding._verify_exact_value_in_csv(
+        [result["csv_file"]], ["farbox", "outbound: Remote Desktop"])[0]
+    (case.parent / "findings.json").write_text("[]", encoding="utf-8")
+    page = report.build(case.parent).read_text(encoding="utf-8")
+    section = page.split("did to other computers, listed by code")[1].split("<h2>")[0]
+    assert "farbox" in section
+    assert "farbox" not in page.split("Everything created or set to start")[1]

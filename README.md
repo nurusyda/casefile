@@ -468,6 +468,9 @@ casefile-approve
 # To rebuild it (for example after approving):
 CASEFILE_CASE_DIR=~/cases/CASE_NAME venv/bin/python3 scripts/generate_html_report.py
 
+# The report also lists, by code, what the computer did to other computers:
+# logons with a given account, commands naming another computer, Remote Desktop.
+
 # ralph.sh also asks a second AI (no tools) to argue against each finding.
 # It costs one more model call; set CASEFILE_SECOND_OPINION=0 to skip it.
 
@@ -654,7 +657,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ```bash
 pytest tests/ -q
-# 839 tests (1 starts real Claude Code and is skipped by default)
+# 844 tests (1 starts real Claude Code and is skipped by default)
 ```
 
 ---
@@ -700,7 +703,7 @@ casefile/
 │   ├── DEPLOY.md
 │   ├── CASE_WALKTHROUGH.md
 │   └── COMPARISON.md
-├── tests/                       839 tests
+├── tests/                       844 tests
 └── LICENSE                      MIT
 ```
 
