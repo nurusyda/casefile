@@ -40,7 +40,13 @@ ALLOWED_PLUGINS: frozenset[str] = frozenset({
     "windows.dlllist",
     "windows.pstree",
     "windows.handles",
+    # Finds processes by scanning memory, so it works when the list that
+    # pslist walks is damaged, and it also finds ones that had ended.
+    "windows.psscan",
 })
+
+# A Windows memory image always has processes, so none means the plugin failed.
+_PROCESS_PLUGINS = frozenset({"windows.pslist", "windows.pstree", "windows.psscan"})
 
 # Volatility binary location — overridable for tests
 VOL_BIN = os.environ.get("CASEFILE_VOL_BIN", "/usr/local/bin/vol")
@@ -382,22 +388,32 @@ def parse_memory(
         ),
     }
 
+    if not records and plugin in _PROCESS_PLUGINS:
+        payload["error"] = (
+            f"{plugin} FAILED: it returned no processes, which is impossible for a running "
+            "computer. The image may be damaged."
+            + ("" if plugin == "windows.psscan" else " Try plugin windows.psscan.")
+        )
+
     # ── Cache write ──
     try:
+        if payload["error"]:
+            raise OSError("a failed result is not saved")
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     except OSError as e:
         # Cache write failure is non-fatal
-        payload["cache_write_error"] = str(e)
+        if not payload["error"]:
+            payload["cache_write_error"] = str(e)
 
     # ── Audit ──
     audit_log(
         tool="Volatility3",
         invocation_id=invocation_id,
         cmd=cmd,
-        returncode=0,
+        returncode=1 if payload["error"] else 0,
         stdout_lines=result.stdout.count("\n") if result.stdout else 0,
-        stderr_excerpt=(result.stderr or "")[:500],
+        stderr_excerpt=(payload["error"] or result.stderr or "")[:500],
         parsed_record_count=len(records),
         duration_ms=duration_ms,
         extra={

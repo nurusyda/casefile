@@ -66,6 +66,9 @@ class HayabusaToolError(Exception):
 
 def _analysis_dir() -> Path:
     """Return the analysis output directory (monkeypatchable in tests)."""
+    case_root = os.environ.get("CASEFILE_CASE_ROOT")
+    if case_root:  # anywhere else is refused by path confinement
+        return Path(case_root).resolve() / "analysis"
     repo_root = Path(__file__).resolve().parent.parent.parent
     return repo_root / "analysis"
 
@@ -88,7 +91,18 @@ def _canonical_level(level_str: str) -> str:
     return _HAYABUSA_LEVEL_MAP.get(level_str.lower(), level_str.lower())
 
 
-def _run_hayabusa(evtx_dir: str, output_path: Path) -> tuple[int, str, str]:
+# Most rows returned to the LLM; the CSV has them all.
+_MAX_RETURNED = 200
+
+
+def _timeout(evtx_dir: str) -> int:
+    """Seconds allowed: it grows with the logs, a big server's take far longer."""
+    size = sum(p.stat().st_size for p in Path(evtx_dir).rglob("*.evtx") if p.is_file())
+    return 1800 + 2 * (size // (1024 * 1024))
+
+
+def _run_hayabusa(evtx_dir: str, output_path: Path,
+                  min_level: str = "informational") -> tuple[int, str, str]:
     """Run hayabusa csv-timeline, return (returncode, stdout, stderr)."""
     cmd = [
         HAYABUSA_BIN,
@@ -101,13 +115,15 @@ def _run_hayabusa(evtx_dir: str, output_path: Path) -> tuple[int, str, str]:
         "--no-wizard",
         "--quiet",
         "--clobber",
+        "--min-level", min_level,     # rules below it are not loaded: much faster
     ]
+    timeout = _timeout(evtx_dir)
     try:
         result = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
-            timeout=600,
+            timeout=timeout,
             check=False,
         )
         return result.returncode, result.stdout, result.stderr
@@ -116,7 +132,7 @@ def _run_hayabusa(evtx_dir: str, output_path: Path) -> tuple[int, str, str]:
             f"hayabusa binary not found at {HAYABUSA_BIN}"
         ) from exc
     except subprocess.TimeoutExpired as exc:
-        raise HayabusaToolError("hayabusa timed out after 600s") from exc
+        raise HayabusaToolError(f"hayabusa timed out after {timeout}s") from exc
 
 
 def _parse_csv(
@@ -216,7 +232,8 @@ def parse_hayabusa(
             analysis/hayabusa/hayabusa_<timestamp>.csv
         min_level: Minimum alert level to include in top_rules summary.
             One of: informational, low, medium, high, critical.
-            high_and_critical rows are always returned regardless of this setting.
+            Rules below it are not run. high_and_critical rows are returned
+            (the first 200; the CSV has all of them).
         rule_title_filter: Optional substring to filter rule titles.
 
     Returns:
@@ -261,7 +278,7 @@ def parse_hayabusa(
     result: dict = {}
 
     try:
-        returncode, stdout, stderr = _run_hayabusa(evtx_dir, csv_out)
+        returncode, stdout, stderr = _run_hayabusa(evtx_dir, csv_out, min_level_norm)
         stderr_excerpt = stderr[:500] if stderr else ""
 
         if returncode != 0 and not csv_out.exists():
@@ -281,7 +298,8 @@ def parse_hayabusa(
             "csv_path": str(csv_out),
             "total_events": parsed["total_events"],
             "by_level": parsed["by_level"],
-            "high_and_critical": parsed["high_and_critical"],
+            "high_and_critical": parsed["high_and_critical"][:_MAX_RETURNED],
+            "high_and_critical_capped": len(parsed["high_and_critical"]) > _MAX_RETURNED,
             "top_rules": parsed["top_rules"],
             "high_crit_count": high_crit_count,
             "invocation_id": invocation_id,

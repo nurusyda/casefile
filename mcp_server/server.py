@@ -112,6 +112,7 @@ from mcp_server.tools.vol_pslist import parse_volatility_pslist
 from mcp_server.tools.vol_netscan import parse_volatility_netscan
 from mcp_server.tools.timeline_check import check_timeline_contradictions
 from mcp_server.tools.changes import list_persistence
+from mcp_server.tools.ps_text import parse_powershell_text
 from mcp_server.tools.findings import (
     record_finding,
     get_findings,
@@ -172,6 +173,11 @@ Rules:
 - ALWAYS use MCP functions — never raw dotnet/vol/log2timeline shell commands
 - ALWAYS distinguish CONFIRMED (direct tool output) from INFERRED (correlation)
 - ALWAYS cite the specific MCP function call that produced each finding
+- A finding may say first, earliest, latest, only, never or always ONLY after
+  parse_event_logs(..., contains=[...]) searched ALL the logs; else write "seen"
+- If a tool fails or returns failed_files, say so at the TOP of your report
+- If analysis/ps_history exists, call parse_powershell_text
+- If the process list is empty, run parse_memory with windows.psscan
 - Emit <promise>TASK_COMPLETE: [N] confirmed, [M] inferred, [K] self-corrections</promise> when done
 
 TOOL CALL REQUIREMENTS:
@@ -299,6 +305,7 @@ _TOOL_DEFS: list[tuple[Any, str | None]] = [
     (parse_usn_journal,          None),
     (check_timeline_contradictions, None),
     (list_persistence, "changes_out"),
+    (parse_powershell_text,      None),  # saves its own CSV
 ]
 
 for _tool_fn, _subdir in _TOOL_DEFS:

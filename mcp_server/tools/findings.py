@@ -11,12 +11,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from mcp_server.tools._shared import audit_log
+from mcp_server.tools._shared import _audit_file, audit_log
 from mcp_server.tools.grounding import (
     GroundingError,
     GroundingSchemaError,
     validate_evidence_quotes,
 )
+from mcp_server.tools.wording import refusal, unbacked_words, unchecked_words
 
 # ── GAP-2 closure: BLOCKED_COMMANDS enforcement ────────────────────────────
 # Commands that must NEVER be registered as MCP tools.
@@ -110,6 +111,25 @@ def _write_json(path: Path, data: list) -> None:
     shutil.move(str(tmp), str(path))
 
 
+def _refuse_unsearched(tool: str, texts: list, quotes: list) -> None:
+    """Raise ValueError when words about all records have no search behind them."""
+    words = unchecked_words(*(t for t in texts if isinstance(t, str)))
+    if not words:
+        return
+    try:
+        lines = _audit_file().read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    missing = unbacked_words(words, quotes, lines)
+    if not missing:
+        return
+    message = refusal(missing)
+    audit_log(tool=tool, invocation_id=str(uuid.uuid4()), cmd=f"{tool} (refused wording)",
+              returncode=1, stdout_lines=0, stderr_excerpt=message[:500], parsed_record_count=0,
+              duration_ms=0, extra={"validation_error": "UnsearchedWording"})
+    raise ValueError(message)
+
+
 def record_finding(
     title: str,
     observation: str,
@@ -129,6 +149,10 @@ def record_finding(
     A quote whose only values are times or empty labels is not counted as
     grounded. Every file name, address, domain or hash in the claim must be on
     the quoted row. contains: a word inside a long cell of that row.
+
+    "first", "earliest", "latest", "only", "never" and "always" are refused
+    unless a cited call searched all the records (parse_event_logs with
+    contains). Otherwise write "first one seen", "not seen".
 
     supersedes: finding_id of a DRAFT finding this one corrects. The old finding
     stays in findings.json marked SUPERSEDED and is no longer verified.
@@ -222,6 +246,12 @@ def record_finding(
         # CONFIRMED without quotes — warning only until ralph.sh
         # is updated to supply evidence_quotes in Phase 2.
         _grounding_warning = str(_ge)
+
+    _refuse_unsearched(
+        "record_finding",
+        [title, observation, interpretation, *(q.get("claim") for q in _eq if isinstance(q, dict))],
+        [q for q in _eq if isinstance(q, dict)],
+    )
 
     # Gap 6: aggregate claim confidence from evidence_quotes
     def _agg(quotes: list) -> str:
@@ -383,7 +413,11 @@ def record_timeline_event(
     supporting_tool: str,
     confidence: Optional[str] = "CONFIRMED",
 ) -> dict:
-    """Stage a timeline event as DRAFT."""
+    """Stage a timeline event as DRAFT.
+
+    It has no quotes, so write "first one seen", not "first".
+    """
+    _refuse_unsearched("record_timeline_event", [description], [])
     # Same three-label set as record_finding() — see the note there.
     if confidence not in ("CONFIRMED", "INFERRED", "HYPOTHESIS"):
         confidence = "INFERRED"

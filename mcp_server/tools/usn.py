@@ -23,7 +23,8 @@ MFTECmd flags used:
   -f      Path to extracted $J file  ($UsnJrnl:$J extracted from image)
   --csv   Output directory
   --csvf  Filename prefix
-  -q      Quiet
+
+Every record is read, one at a time: a journal holds millions.
 
 Inference Constraint Level: HIGH
   MFTECmd CSV is parsed server-side. The LLM receives typed, bounded fields —
@@ -62,7 +63,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from mcp_server.tools._shared import audit_log, run_tool, PathConfinementError, _enforce_case_root
+from mcp_server.tools._shared import (
+    PathConfinementError,
+    _enforce_case_root,
+    audit_log,
+    run_tool,
+    write_result_csv,
+)
 
 # Verified on Protocol SIFT — same binary, different input mode
 MFTECMD_BIN = "dotnet /opt/zimmermantools/MFTECmd.dll"
@@ -76,11 +83,15 @@ _REASON_DATA_OVERWRITE = "DATA_OVERWRITE"
 _REASON_DATA_TRUNCATION = "DATA_TRUNCATION"
 _REASON_CLOSE = "CLOSE"
 
+# SDelete renames its target to one repeated letter (AAAA.AAA ... ZZZZ.ZZZ).
+_WIPE_NAME = re.compile(r"^([A-Z])\1{2,}(\.\1{2,})*$", re.IGNORECASE)
+
 # Anti-forensics: SDELETE produces this sequence on a target file:
 #   DATA_OVERWRITE (multiple) → DATA_TRUNCATION → RENAME_OLD_NAME →
 #   RENAME_NEW_NAME → DELETE_FILE + CLOSE
-# If we see DELETE_FILE + (DATA_OVERWRITE or DATA_TRUNCATION) on the same
-# MFT entry number, flag it.
+# Ordinary temporary files are also edited and deleted, and Windows reuses file
+# numbers, so one file (entry AND sequence number) needs all three: content
+# changed, a rename to a repeated letter, and deletion.
 _SDELETE_REASONS = frozenset({_REASON_DATA_OVERWRITE, _REASON_DATA_TRUNCATION})
 
 # Suspicious path fragments (mirrors mft.py for consistency)
@@ -96,6 +107,11 @@ _SUSPICIOUS_PATHS = [
 
 # Maximum records returned to the LLM (journal can be millions of rows)
 _MAX_RECORDS = 500
+
+
+# Most records of one kind held while reading, so a huge journal cannot use up
+# the memory.
+_MAX_HELD = 20000
 
 
 # ---------------------------------------------------------------------------
@@ -146,100 +162,146 @@ def _parse_reasons(raw: str) -> list[str]:
     """Split pipe/comma-separated reason flags into a list."""
     if not raw:
         return []
-    return [r.strip() for r in raw.replace(",", "|").split("|") if r.strip()]
+    return [_flag_name(r.strip()) for r in raw.replace(",", "|").split("|") if r.strip()]
+
+
+def _flag_name(reason: str) -> str:
+    """'FileDelete' and 'DELETE_FILE' are both DELETE_FILE."""
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", "_", reason).upper()
+    return _REASON_DELETE if name == "FILE_DELETE" else name
+
+
+def _entry(row: dict[str, str]) -> dict[str, Any]:
+    reasons = _parse_reasons(row.get("UpdateReasons") or "")
+    name = (row.get("Name") or "").strip()
+    parent = (row.get("ParentPath") or "").strip()
+    full_path = f"{parent}\\{name}" if parent else name
+    raw_time = (row.get("UpdateTimestamp") or "").strip()
+    return {
+        "name": name,
+        "parent_path": parent,
+        "full_path": full_path,
+        "usn": _safe_int(row.get("UpdateSequenceNumber") or ""),
+        "timestamp_utc": _norm_ts_to_iso(raw_time),
+        # As the CSV has it, for quoting.
+        "timestamp_csv": raw_time,
+        "reasons": reasons,
+        "is_delete": _REASON_DELETE in reasons,
+        "is_rename_old": _REASON_RENAME_OLD in reasons,
+        "is_rename_new": _REASON_RENAME_NEW in reasons,
+        "is_data_overwrite": _REASON_DATA_OVERWRITE in reasons,
+        "is_data_truncation": _REASON_DATA_TRUNCATION in reasons,
+        "is_close": _REASON_CLOSE in reasons,
+        "file_attributes": (row.get("FileAttributes") or "").strip(),
+        "mft_entry": _safe_int(row.get("EntryNumber") or row.get("MFTEntryNumber") or ""),
+        "mft_sequence": _safe_int(row.get("SequenceNumber") or row.get("MFTSequenceNumber") or ""),
+        "parent_entry": _safe_int(row.get("ParentEntryNumber") or ""),
+        "source_info": (row.get("SourceInfo") or "").strip(),
+        "is_suspicious_path": any(sp in full_path.lower() for sp in _SUSPICIOUS_PATHS),
+    }
 
 
 def _parse_usn_csv(csv_text: str, max_rows: int = 10000) -> list[dict[str, Any]]:
-    """
-    Parse MFTECmd $J CSV into typed dicts.
-
-    MFTECmd $J CSV schema (key columns, v1.3+):
-      Name, ParentPath, UpdateSequenceNumber, UpdateTimestamp, UpdateReasons,
-      FileAttributes, OffsetToData, SourceInfo, SecurityId, MFTEntryNumber,
-      MFTSequenceNumber
-
-    Args:
-        csv_text: Raw CSV text from MFTECmd output.
-        max_rows: Hard limit on rows parsed into memory.  Journals can contain
-                  millions of entries; exceeding this limit would OOM a typical
-                  SIFT workstation.  Default 10 000.
-    """
-    entries: list[dict[str, Any]] = []
+    """The first max_rows records of a small CSV given as text."""
     reader = csv.DictReader(io.StringIO(csv_text.replace("\x00", "")))
+    return [_entry(row) for _, row in zip(range(max_rows), reader)]
 
-    for row in reader:
-        if len(entries) >= max_rows:
-            break
-        reasons = _parse_reasons(row.get("UpdateReasons") or "")
+
+def _rows(path: Path):
+    csv.field_size_limit(10**9)
+    with path.open(encoding="utf-8-sig", errors="replace", newline="") as fh:
+        yield from csv.DictReader(line.replace("\x00", "") for line in fh)
+
+
+def _scan(path: Path, names: list[str], reasons: set[str], since: str, until: str,
+          keep: int) -> dict[str, Any]:
+    """One pass over the whole journal, then one for the wiped files' records."""
+
+    def rows():
+        for row in _rows(path):
+            when = (row.get("UpdateTimestamp") or "").strip()
+            if (since and when < since) or (until and when[:len(until)] > until):
+                continue
+            yield row, when
+
+    found: dict[str, Any] = {"total": 0, "matches": 0, "first": "", "last": "",
+                             "match_first": "", "match_last": ""}
+    matched, deleted, suspicious, evtx, saved = [], [], [], [], {}
+    gone: set[tuple] = set()
+    wiped: set[tuple] = set()
+    renamed: set[tuple] = set()
+
+    def file_of(row: dict) -> tuple[str, str]:
+        return ((row.get("EntryNumber") or row.get("MFTEntryNumber") or "").strip(),
+                (row.get("SequenceNumber") or row.get("MFTSequenceNumber") or "").strip())
+
+    def hold(where: list, row: dict, limit: int) -> None:
+        if len(where) < limit:
+            where.append(_entry(row))
+            saved[row.get("UpdateSequenceNumber") or str(len(saved))] = row
+
+    for row, when in rows():
+        found["total"] += 1
+        found["first"] = min(found["first"] or when, when)
+        found["last"] = max(found["last"], when)
+        flags = set(_parse_reasons(row.get("UpdateReasons") or ""))
         name = (row.get("Name") or "").strip()
-        parent = (row.get("ParentPath") or "").strip()
-        full_path = f"{parent}\\{name}" if parent else name
+        lower = name.lower()
+        if _REASON_DELETE in flags:
+            gone.add(file_of(row))
+            hold(deleted, row, _MAX_RECORDS)
+        if flags & _SDELETE_REASONS:
+            wiped.add(file_of(row))
+        if _REASON_RENAME_NEW in flags and _WIPE_NAME.match(name):
+            renamed.add(file_of(row))
+        full = f"{row.get('ParentPath') or ''}\\{lower}".lower()
+        if any(sp in full for sp in _SUSPICIOUS_PATHS):
+            hold(suspicious, row, _MAX_RECORDS)
+        if lower.endswith(".evtx") and flags & {_REASON_DELETE, "FILE_CREATE"}:
+            hold(evtx, row, _MAX_HELD)
+        if (not names or any(n in lower for n in names)) and (not reasons or flags & reasons):
+            found["matches"] += 1
+            found["match_first"] = min(found["match_first"] or when, when)
+            found["match_last"] = max(found["match_last"], when)
+            hold(matched, row, keep)
 
-        entry: dict[str, Any] = {
-            "name": name,
-            "parent_path": parent,
-            "full_path": full_path,
-            "usn": _safe_int(row.get("UpdateSequenceNumber") or ""),
-            "timestamp_utc": _norm_ts_to_iso(row.get("UpdateTimestamp") or ""),
-            "reasons": reasons,
-            "is_delete": _REASON_DELETE in reasons,
-            "is_rename_old": _REASON_RENAME_OLD in reasons,
-            "is_rename_new": _REASON_RENAME_NEW in reasons,
-            "is_data_overwrite": _REASON_DATA_OVERWRITE in reasons,
-            "is_data_truncation": _REASON_DATA_TRUNCATION in reasons,
-            "is_close": _REASON_CLOSE in reasons,
-            "file_attributes": (row.get("FileAttributes") or "").strip(),
-            "mft_entry": _safe_int(row.get("MFTEntryNumber") or ""),
-            "mft_sequence": _safe_int(row.get("MFTSequenceNumber") or ""),
-            "source_info": (row.get("SourceInfo") or "").strip(),
-        }
+    both = gone & wiped & renamed
+    chosen = set(sorted(both)[:_MAX_RECORDS])
+    wiped_records: list[dict[str, Any]] = []
+    if chosen:
+        for row, _ in rows():
+            if file_of(row) in chosen:
+                hold(wiped_records, row, _MAX_HELD)
 
-        # Flag suspicious paths
-        fp_lower = full_path.lower()
-        entry["is_suspicious_path"] = any(sp in fp_lower for sp in _SUSPICIOUS_PATHS)
-
-        entries.append(entry)
-
-    return entries
+    found.update(matched=matched, deleted=deleted, suspicious=suspicious, evtx=evtx,
+                 wiped=wiped_records, wipe_candidates=len(both), saved=list(saved.values()))
+    return found
 
 
 def _detect_sdelete_sequences(entries: list[dict]) -> list[dict]:
     """
     Detect SDELETE anti-forensics sequences.
 
-    SDELETE pattern on a single MFT entry:
+    SDELETE pattern on a single file:
       DATA_OVERWRITE (1+) → DATA_TRUNCATION → RENAME_OLD_NAME →
       RENAME_NEW_NAME (to ZZZZZZZ...) → DELETE_FILE + CLOSE
 
-    We group entries by mft_entry and look for DELETE_FILE records
-    that also have DATA_OVERWRITE or DATA_TRUNCATION in the group.
-    If RENAME records show a rename to all-Z filename, confidence = HIGH.
+    Records are grouped by (entry, sequence number): one file, not one slot.
     """
-    by_entry: dict[int, list[dict]] = defaultdict(list)
+    by_entry: dict[tuple, list[dict]] = defaultdict(list)
     for e in entries:
         if e.get("mft_entry") is not None:
-            by_entry[e["mft_entry"]].append(e)
+            by_entry[(e["mft_entry"], e.get("mft_sequence"))].append(e)
 
     sequences = []
-    for mft_num, group in by_entry.items():
+    for (mft_num, _), group in by_entry.items():
         reasons_seen: set[str] = set()
         for rec in group:
             reasons_seen.update(rec.get("reasons", []))
 
-        has_delete = _REASON_DELETE in reasons_seen
-        has_sdelete_marker = bool(reasons_seen & _SDELETE_REASONS)
-
-        if not (has_delete and has_sdelete_marker):
+        renamed = any(rec["is_rename_new"] and _WIPE_NAME.match(rec["name"] or "") for rec in group)
+        if not (renamed and _REASON_DELETE in reasons_seen and reasons_seen & _SDELETE_REASONS):
             continue
-
-        # Check for ZZZZZ rename pattern
-        new_names = [
-            rec["name"] for rec in group
-            if rec["is_rename_new"]
-        ]
-        zzz_rename = any(
-            name.upper().startswith("ZZZ") for name in new_names if name
-        )
 
         # Original filename (before rename)
         original_names = [
@@ -255,14 +317,13 @@ def _detect_sdelete_sequences(entries: list[dict]) -> list[dict]:
             "mft_entry": mft_num,
             "original_name": original_name,
             "reasons_observed": sorted(reasons_seen),
-            "zzz_rename_detected": zzz_rename,
-            "confidence": "HIGH" if zzz_rename else "MEDIUM",
+            "zzz_rename_detected": True,
+            "confidence": "HIGH",
             "mitre": "T1070.004",  # File Deletion
             "implication": (
                 f"SDELETE anti-forensics pattern detected on MFT entry {mft_num} "
-                f"('{original_name}'): DATA_OVERWRITE+TRUNCATION followed by DELETE. "
-                + ("ZZZ rename pattern confirms SDELETE. " if zzz_rename else "")
-                + "File content was securely wiped but USN records the operation."
+                f"('{original_name}'): content changed, renamed to one repeated letter, "
+                "then deleted."
             ),
             "record_timestamps": sorted(
                 {rec["timestamp_utc"] for rec in group if rec.get("timestamp_utc")}
@@ -349,6 +410,8 @@ def parse_usn_journal(
     reason_filter: Optional[list[str]] = None,
     max_results: int = _MAX_RECORDS,
     max_parse_rows: int = 10000,
+    since: Optional[str] = None,
+    until: Optional[str] = None,
 ) -> dict[str, Any]:
     """Parse the NTFS USN Change Journal ($UsnJrnl:$J) extracted from an image.
 
@@ -359,9 +422,11 @@ def parse_usn_journal(
         reason_filter: If set, only return records containing at least one of
             these reason flags (e.g. ["DELETE_FILE", "DATA_OVERWRITE"]).
         max_results: Cap on records returned to LLM (default 500).
-        max_parse_rows: Hard limit on rows read from the CSV into memory
-            (default 10 000).  Journals can contain millions of entries;
-            exceeding this would OOM a typical SIFT workstation.
+        max_parse_rows: Most matching records saved to the CSV for quoting.
+            Every record of the journal is read and counted whatever this is.
+        since, until: optional "YYYY-MM-DD" or "YYYY-MM-DD HH:MM:SS" limits,
+            UTC. They apply to every list returned. A journal holds months, and
+            the lists keep the earliest records, so narrow to the period.
 
     Returns:
         dict with keys:
@@ -379,6 +444,8 @@ def parse_usn_journal(
     _returncode = 1
     _error_str = ""
     parsed_count = 0
+    saved_csv: list[str] = []
+    search: Optional[dict[str, Any]] = None
 
     try:
         # --- Path confinement -----------------------------------------------
@@ -396,52 +463,49 @@ def parse_usn_journal(
         with tempfile.TemporaryDirectory() as tmpdir:
             cmd = (
                 f"{MFTECMD_BIN} -f {shlex.quote(str(j_path))} "
-                f"--csv {shlex.quote(tmpdir)} --csvf usn.csv -q"
+                f"--csv {shlex.quote(tmpdir)} --csvf usn.csv"
             )
-            result = run_tool(cmd, timeout=300)
-            # run_tool() raises RuntimeError on non-zero exit, so the only
-            # path past this point is success — no error dict to unpack.
+            size_mb = j_path.stat().st_size // (1024 * 1024)
+            run_tool(cmd, timeout=900 + 5 * size_mb)
 
             # Find the output CSV
             csv_files = list(Path(tmpdir).glob("usn*.csv"))
             if not csv_files:
-                _error_str = "MFTECmd produced no CSV output — $J may be corrupt or empty"
+                _error_str = ("MFTECmd produced no CSV output — the journal was NOT read. "
+                              "$J may be corrupt or empty")
                 return {
                     "error": _error_str,
                     "invocation_id": invocation_id,
                     "tool": "MFTECmd $J",
                 }
-            csv_text = csv_files[0].read_text(encoding="utf-8-sig", errors="replace")
+            found = _scan(
+                csv_files[0],
+                [f.lower() for f in filename_filter or []],
+                {_flag_name(r) for r in reason_filter or []},
+                (since or "").replace("T", " "), (until or "").replace("T", " "),
+                max(max_parse_rows, max_results),
+            )
 
-        # --- Parse CSV ------------------------------------------------------
-        full_entries = _parse_usn_csv(csv_text, max_rows=max_parse_rows)
-        parsed_count = len(full_entries)
+        parsed_count = found["total"]
+        saved_csv = write_result_csv("usn_out", f"usn_{invocation_id}.csv", found["saved"])
 
-        # --- Derived views (run on FULL set before filtering) ----------------
-        # Detection must operate on the complete journal slice so that
-        # anti-forensics patterns (SDELETE, EVTX clearing) are reliable
-        # regardless of user-supplied filename/reason filters.
-        sdelete_sequences = _detect_sdelete_sequences(full_entries)
-        evtx_clears = _detect_evtx_clearing(full_entries)
-        deleted = [e for e in full_entries if e.get("is_delete")]
-        suspicious = [e for e in full_entries if e.get("is_suspicious_path")]
-
-        # --- Apply filename filter ------------------------------------------
-        all_entries = full_entries
+        # --- Derived views ----------------------------------------------------
+        # Detection uses the whole journal (or period), whatever the filename
+        # and reason filters are.
+        sdelete_sequences = _detect_sdelete_sequences(found["wiped"])
+        evtx_clears = _detect_evtx_clearing(found["evtx"])
+        deleted = found["deleted"]
+        suspicious = found["suspicious"]
+        all_entries = found["matched"]
         if filename_filter:
-            targets = [f.lower() for f in filename_filter]
-            all_entries = [
-                e for e in all_entries
-                if any(t in (e.get("name") or "").lower() for t in targets)
-            ]
-
-        # --- Apply reason filter -------------------------------------------
-        if reason_filter:
-            rf_upper = [r.upper() for r in reason_filter]
-            all_entries = [
-                e for e in all_entries
-                if any(r in e.get("reasons", []) for r in rf_upper)
-            ]
+            # A search by name over the whole journal can support "first".
+            search = {
+                "contains": filename_filter,
+                "all_records": not (since or until or reason_filter),
+                "matches": found["matches"],
+                "first_utc": found["match_first"],
+                "last_utc": found["match_last"],
+            }
 
         # Cap for LLM context safety
         entries = all_entries[:max_results]
@@ -454,9 +518,14 @@ def parse_usn_journal(
             "sdelete_sequences": sdelete_sequences,
             "evtx_clears": evtx_clears[:_MAX_RECORDS],
             "total_parsed": parsed_count,
-            "total_filtered": len(all_entries),
+            "total_filtered": found["matches"],
             "total_returned": len(entries),
-            "capped": len(all_entries) > max_results,
+            "capped": found["matches"] > max_results,
+            "journal_first_utc": found["first"],
+            "journal_last_utc": found["last"],
+            "wiped_candidates": found["wipe_candidates"],
+            "csv_file": saved_csv[0] if saved_csv else None,
+            **({"search": search} if search else {}),
             "invocation_id": invocation_id,
             "tool": "MFTECmd $J",
         }
@@ -483,5 +552,7 @@ def parse_usn_journal(
                 "journal_path": journal_path,
                 "filename_filter": filename_filter,
                 "reason_filter": reason_filter,
+                "csv_files": saved_csv,
+                **({"search": search} if search else {}),
             },
         )

@@ -187,6 +187,18 @@ else
     echo "[!] Users directory not found -- skipping user hive extraction"
 fi
 
+# PowerShell history and transcripts: what was typed, as text files.
+if [ -n "${USERS_DIR}" ]; then
+    while IFS= read -r -d '' textfile; do
+        owner=${textfile#"${USERS_DIR}"/}
+        owner=${owner%%/*}
+        mkdir -p "${ANALYSIS_DIR}/ps_history/${owner}"
+        cp --preserve=timestamps "${textfile}" "${ANALYSIS_DIR}/ps_history/${owner}/" 2>/dev/null || true
+    done < <(find "${USERS_DIR}" -type f \( -ipath "*/PSReadline/*_history.txt" \
+                 -o -iname "PowerShell_transcript*.txt" \) -print0 2>/dev/null)
+    echo "[+] PowerShell history and transcripts"
+fi
+
 # Amcache
 APPCOMPAT=$(find "${WIN}" -maxdepth 3 -iname "Programs" -ipath "*/AppCompat/*" \
     -type d -print -quit 2>/dev/null || true)

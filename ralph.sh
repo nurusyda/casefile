@@ -133,6 +133,9 @@ generate_mcp_json() {
             mcpServers: {
                 casefile: {
                     type: "stdio",
+                    # One call may read gigabytes of logs; without this Claude
+                    # Code drops a silent call after 30 minutes. Milliseconds.
+                    timeout: 14400000,
                     command: "\($script_dir)/venv/bin/python3",
                     args: ["-m", "mcp_server.server"],
                     cwd: $script_dir,

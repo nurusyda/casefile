@@ -69,10 +69,13 @@ Usage by Claude:
 
 import csv
 import io
+import re
 import shlex
 import os
+import subprocess
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -82,6 +85,11 @@ from mcp_server.tools._shared import audit_log, run_tool, PathConfinementError, 
 # Verified path on Protocol SIFT, April 28 2026
 # NOTE: EvtxECmd is in a subdirectory unlike the other EZ Tools
 EVTXECMD_BIN = "dotnet /opt/zimmermantools/EvtxeCmd/EvtxECmd.dll"
+
+# A folder of logs is read one file per process, a few at a time.  One process
+# for a whole server's logs can run far past any fixed time limit.
+_WORKERS = max(1, min(4, os.cpu_count() or 1))
+_CAP = 1000  # entries returned to the LLM
 
 # Default Event IDs to collect when caller passes none.
 # These are the highest-value IDs for a typical intrusion investigation.
@@ -184,49 +192,48 @@ def _parse_evtx_csv(csv_text: str) -> list[dict[str, Any]]:
       UserName, MapDescription, PayloadData1..6, ExecutableInfo,
       RemoteHost, Keywords, Provider, RecordNumber
     """
-    entries: list[dict[str, Any]] = []
-    reader = csv.DictReader(io.StringIO(csv_text))
+    return [e for row in csv.DictReader(io.StringIO(csv_text)) if (e := _entry(row))]
 
-    for row in reader:
-        event_id = _safe_int(row.get("EventId", row.get("Event Id", "")))
-        if event_id is None:
-            continue
 
-        # PayloadData1-6 contain the extracted fields EvtxECmd parsed from XML
-        payload_fields = []
-        for i in range(1, 7):
-            val = (row.get(f"PayloadData{i}") or row.get(f"Payload Data {i}") or "").strip()
-            if val:
-                payload_fields.append(val)
+def _entry(row: dict[str, str]) -> Optional[dict[str, Any]]:
+    """One CSV row as a typed dict, or None if it is not an event."""
+    event_id = _safe_int(row.get("EventId", row.get("Event Id", "")))
+    if event_id is None:
+        return None
 
-        entry: dict[str, Any] = {
-            "event_id":       event_id,
-            "timestamp_utc":  _norm_ts(row.get("TimeCreated", row.get("Time Created", ""))),
-            "channel":        (row.get("Channel") or "").strip(),
-            "computer":       (row.get("Computer") or "").strip(),
-            "user_id":        (row.get("UserId") or row.get("User Id") or "").strip(),
-            "username":       (row.get("UserName") or row.get("User Name") or "").strip(),
-            "description":    (row.get("MapDescription") or row.get("Map Description") or "").strip(),
-            "payload_data":   payload_fields,
-            "executable":     (row.get("ExecutableInfo") or row.get("Executable Info") or "").strip(),
-            "remote_host":    (row.get("RemoteHost") or row.get("Remote Host") or "").strip(),
-            "keywords":       (row.get("Keywords") or "").strip(),
-            "record_number":  _safe_int(row.get("RecordNumber", row.get("Record Number", ""))),
-            "source_file":    (row.get("SourceFile") or row.get("Source File") or "").strip(),
-        }
+    # PayloadData1-6 contain the extracted fields EvtxECmd parsed from XML
+    payload_fields = []
+    for i in range(1, 7):
+        val = (row.get(f"PayloadData{i}") or row.get(f"Payload Data {i}") or "").strip()
+        if val:
+            payload_fields.append(val)
 
-        # Enrich logon type description for 4624/4625/4648
-        if event_id in (4624, 4625, 4648):
-            for p in payload_fields:
-                if p.startswith("LogonType:"):
-                    lt = p.split(":", 1)[-1].strip()
-                    entry["logon_type"] = lt
-                    entry["logon_type_desc"] = _LOGON_TYPES.get(lt, f"Type {lt}")
-                    break
+    entry: dict[str, Any] = {
+        "event_id":       event_id,
+        "timestamp_utc":  _norm_ts(row.get("TimeCreated", row.get("Time Created", ""))),
+        "channel":        (row.get("Channel") or "").strip(),
+        "computer":       (row.get("Computer") or "").strip(),
+        "user_id":        (row.get("UserId") or row.get("User Id") or "").strip(),
+        "username":       (row.get("UserName") or row.get("User Name") or "").strip(),
+        "description":    (row.get("MapDescription") or row.get("Map Description") or "").strip(),
+        "payload_data":   payload_fields,
+        "executable":     (row.get("ExecutableInfo") or row.get("Executable Info") or "").strip(),
+        "remote_host":    (row.get("RemoteHost") or row.get("Remote Host") or "").strip(),
+        "keywords":       (row.get("Keywords") or "").strip(),
+        "record_number":  _safe_int(row.get("RecordNumber", row.get("Record Number", ""))),
+        "source_file":    (row.get("SourceFile") or row.get("Source File") or "").strip(),
+    }
 
-        entries.append(entry)
+    # Enrich logon type description for 4624/4625/4648
+    if event_id in (4624, 4625, 4648):
+        for p in payload_fields:
+            if p.startswith("LogonType:"):
+                lt = p.split(":", 1)[-1].strip()
+                entry["logon_type"] = lt
+                entry["logon_type_desc"] = _LOGON_TYPES.get(lt, f"Type {lt}")
+                break
 
-    return entries
+    return entry
 
 
 def _flag_suspicious(entries: list[dict[str, Any]], case_iocs: list[str] | None = None) -> list[dict[str, Any]]:
@@ -340,12 +347,86 @@ def _error_result(invocation_id: str, evtx_path: str, error_msg: str) -> dict:
     }
 
 
+def _file_timeout(size: int) -> int:
+    """Seconds allowed for one log, or one folder read in one go."""
+    return 900 + 5 * (size // (1024 * 1024))
+
+
+def _parse_each(files: list[Path], run_dir: Path, inc_flag: str) -> tuple[list[Path], list[str]]:
+    """Run EvtxECmd on each log: (CSV files of the logs read, one line per failure)."""
+    def one(item: tuple[int, Path]) -> tuple[Optional[Path], Optional[str]]:
+        index, path = item
+        stem = re.sub(r"[^\w.-]", "_", path.stem)[:80]
+        out = run_dir / f"{index:04d}_{stem}.csv"
+        cmd = (f"{EVTXECMD_BIN} -f {shlex.quote(str(path))} {inc_flag} "
+               f"--csv {shlex.quote(str(run_dir))} --csvf {shlex.quote(out.name)}")
+        try:
+            _enforce_case_root(path)
+            limit = _file_timeout(path.stat().st_size)
+            run_tool(cmd, timeout=limit)
+        except subprocess.TimeoutExpired:
+            return None, f"{path.name}: timed out after {limit}s"
+        except Exception as exc:  # one bad log must not lose the others
+            return None, f"{path.name}: {' '.join(str(exc).split())[:200]}"
+        return (out if out.is_file() else None), None
+
+    # Largest first, so the slowest ones do not all start at the end.
+    order = sorted(enumerate(files), key=lambda item: -item[1].stat().st_size)
+    with ThreadPoolExecutor(_WORKERS) as pool:
+        done = list(pool.map(one, order))
+    return sorted(c for c, _ in done if c), sorted(f for _, f in done if f)
+
+
+def _rows(path: Path):
+    csv.field_size_limit(10**9)
+    with path.open(encoding="utf-8-sig", errors="replace", newline="") as fh:
+        yield from csv.DictReader(line.replace("\x00", "") for line in fh)
+
+
+def _when(entry: dict[str, Any]) -> str:
+    return entry.get("timestamp_utc") or "0000"
+
+
+class _Earliest:
+    """The earliest entries seen, at most cap of them (all of them if cap is None)."""
+
+    def __init__(self, cap: Optional[int]) -> None:
+        self.cap, self.items = cap, []
+
+    def add(self, entry: dict[str, Any]) -> None:
+        self.items.append(entry)
+        if self.cap and len(self.items) >= 4 * self.cap:
+            self.result()
+
+    def result(self) -> list[dict[str, Any]]:
+        self.items.sort(key=_when)
+        if self.cap:
+            del self.items[self.cap:]
+        return self.items
+
+
+def _word_patterns(words: list[str]) -> list[re.Pattern]:
+    """Each word must stand alone: 10.0.0.1 is not found inside 10.0.0.11."""
+    return [re.compile(rf"(?<![A-Za-z0-9_]){re.escape(w)}(?![A-Za-z0-9_])", re.IGNORECASE)
+            for w in words if w.strip()]
+
+
+def _covers_every_log(evtx: Path, files: list[Path]) -> bool:
+    """True when the files read are every event log the case has."""
+    if not evtx.is_dir() or not files:
+        return False
+    root = os.environ.get("CASEFILE_CASE_ROOT")
+    base = Path(root).resolve() if root else evtx
+    return {p.resolve() for p in base.rglob("*.evtx")} <= {p.resolve() for p in files}
+
+
 def parse_event_logs(
     evtx_path: str,
     event_ids: Optional[list[int]] = None,
     output_dir: Optional[str] = None,
     include_all: bool = False,
     extra_event_ids: Optional[list[int]] = None,
+    contains: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """
     Parse Windows Event Log files (.evtx) using EvtxECmd and return
@@ -380,6 +461,13 @@ def parse_event_logs(
             If False (default), entries capped at 1000 (event logs can be huge).
             Suspicious entries always included in full.
             Set True only for downstream scripts.
+
+        contains:
+            Search every record: keep only events in which all these words,
+            names or addresses appear. Every record is read, so the result's
+            "search" gives how many matched and the first and last of them.
+            Required before a finding may say first, earliest, latest, only,
+            never or always: run it on the folder holding ALL the logs.
 
     Returns a dict with:
         invocation_id       — UUID (correlate with audit/mcp.jsonl)
@@ -531,6 +619,8 @@ def parse_event_logs(
     if ids_to_use:
         inc_flag = f"--inc {','.join(str(i) for i in ids_to_use)}"
 
+    files = (sorted(p for p in evtx.rglob("*") if p.suffix.lower() == ".evtx" and p.is_file())
+             if evtx.is_dir() else [evtx])
     cmd = (
         f"{EVTXECMD_BIN} "
         f"{input_flag} "
@@ -540,9 +630,24 @@ def parse_event_logs(
     ).strip()
 
     # ── Run EvtxECmd ──────────────────────────────────────────────────────────
+    failed_files: list[str] = []
+    per_file: Optional[list[Path]] = None
+    stderr_excerpt, stdout_lines = "", 0
     try:
-        result = run_tool(cmd, timeout=300)
-        stderr_excerpt = result.stderr[:500] if result.stderr else ""
+        if len(files) > 1:
+            # Its own folder: an earlier call's files must not be mixed in.
+            run_dir = out_dir / invocation_id
+            run_dir.mkdir(parents=True, exist_ok=True)
+            per_file, failed_files = _parse_each(files, run_dir, inc_flag)
+            cmd = f"{cmd}  (one process per log, {len(files)} logs)"
+            if failed_files and len(failed_files) == len(files):
+                raise RuntimeError(f"no log could be read. {failed_files[0]}")
+        else:
+            size = sum(p.stat().st_size for p in files if p.is_file())
+            limit = _file_timeout(size)
+            result = run_tool(cmd, timeout=limit)
+            stderr_excerpt = result.stderr[:500] if result.stderr else ""
+            stdout_lines = result.stdout.count("\n")
     except RuntimeError as exc:
         duration_ms = int((time.monotonic() - t_start) * 1000)
         audit_log(
@@ -557,6 +662,8 @@ def parse_event_logs(
         )
         return _error_result(invocation_id, evtx_path, str(exc))
     except Exception as exc:
+        if isinstance(exc, subprocess.TimeoutExpired):  # its text is the whole command
+            exc = RuntimeError(f"EvtxECmd timed out after {exc.timeout}s")
         duration_ms = int((time.monotonic() - t_start) * 1000)
         audit_log(
             tool="EvtxECmd",
@@ -571,7 +678,7 @@ def parse_event_logs(
         return _error_result(invocation_id, evtx_path, f"Unexpected error: {exc}")
 
     # ── Find and parse CSV output ─────────────────────────────────────────────
-    csv_files = list(out_dir.glob("*.csv"))
+    csv_files = per_file if per_file is not None else sorted(out_dir.glob("*.csv"))
 
     if not csv_files:
         duration_ms = int((time.monotonic() - t_start) * 1000)
@@ -580,11 +687,12 @@ def parse_event_logs(
             invocation_id=invocation_id,
             cmd=cmd,
             returncode=0,
-            stdout_lines=result.stdout.count("\n"),
+            stdout_lines=stdout_lines,
             stderr_excerpt=stderr_excerpt,
             parsed_record_count=0,
             duration_ms=duration_ms,
-            extra={"note": "No CSV output — no matching events or empty log files"},
+            extra={"note": "No CSV output — no matching events or empty log files",
+                   "failed_files": failed_files},
         )
         return {
             "invocation_id":    invocation_id,
@@ -599,6 +707,7 @@ def parse_event_logs(
             "suspicious":       [],
             "event_id_counts":  {},
             "output_dir":       str(out_dir),
+            "failed_files":     failed_files,
             "duration_ms":      duration_ms,
             "error":            None,
             "analyst_note": (
@@ -610,49 +719,64 @@ def parse_event_logs(
             ),
         }
 
-    all_entries: list[dict[str, Any]] = []
-    for csv_file in csv_files:
-        raw = csv_file.read_text(encoding="utf-8-sig", errors="replace")
-        all_entries.extend(_parse_evtx_csv(raw))
-
     # These numbers mean "log cleared" only in their own log.  Elsewhere 104 is
     # application noise and 1102 is, for one, an RDP client connecting.
     _cleared_in = {"104": "System", "1102": "Security"}
-    all_entries = [e for e in all_entries
-                   if _cleared_in.get(str(e["event_id"]), e.get("channel")) == e.get("channel")]
-
-    # ── Sort by timestamp ascending (chronological timeline) ──────────────────
-    all_entries.sort(
-        key=lambda e: (e.get("timestamp_utc") or "0000"),
-        reverse=False,
-    )
-
-    # ── Build event_id_counts summary ─────────────────────────────────────────
-    event_id_counts: dict[str, int] = {}
-    for e in all_entries:
-        key = str(e["event_id"])
-        event_id_counts[key] = event_id_counts.get(key, 0) + 1
-
-    # ── Flag suspicious entries ───────────────────────────────────────────────
     _known_iocs, _susp_patterns = _load_case_iocs()
-    suspicious = _flag_suspicious(all_entries, case_iocs=_known_iocs + _susp_patterns)
+    words = _word_patterns(contains or [])
+    cap = None if include_all else _CAP
+    flagged, plain = _Earliest(cap), _Earliest(cap)
+    event_id_counts: dict[str, int] = {}
+    total = suspicious_total = 0
+    first: Optional[dict[str, Any]] = None
+    last: Optional[dict[str, Any]] = None
+    first_raw = last_raw = ""
+    for csv_file in csv_files:
+        for row in _rows(csv_file):
+            if words:
+                text = "\n".join(v for v in row.values() if isinstance(v, str))
+                if not all(w.search(text) for w in words):
+                    continue
+            entry = _entry(row)
+            if not entry:
+                continue
+            channel = entry.get("channel")
+            if _cleared_in.get(str(entry["event_id"]), channel) != channel:
+                continue
+            total += 1
+            key = str(entry["event_id"])
+            event_id_counts[key] = event_id_counts.get(key, 0) + 1
+            if words and entry.get("timestamp_utc"):
+                if first is None or _when(entry) < _when(first):
+                    first, first_raw = entry, (row.get("TimeCreated") or "").strip()
+                if last is None or _when(entry) >= _when(last):
+                    last, last_raw = entry, (row.get("TimeCreated") or "").strip()
+            marked = _flag_suspicious([entry], case_iocs=_known_iocs + _susp_patterns)
+            if marked:
+                suspicious_total += 1
+                flagged.add(marked[0])
+            else:
+                plain.add(entry)
 
     # ── Cap for context window safety ─────────────────────────────────────────
-    # Event logs can have tens of thousands of events — 1000 cap for safety
-    CAP = 1000  # context window safety limit — LLM cannot process 10K+ events
-    total = len(all_entries)
-    if not include_all and total > CAP:
-        susp_keys = {(e.get("source_file", ""), e["event_id"], e["record_number"]) for e in suspicious}
-        non_susp = [
-            e for e in all_entries
-            if (e.get("source_file", ""), e["event_id"], e["record_number"]) not in susp_keys
-        ]
-        cap = max(0, CAP - len(suspicious))
-        entries_out = suspicious + non_susp[:cap]
-        # Re-sort merged list chronologically
-        entries_out.sort(key=lambda e: (e.get("timestamp_utc") or "0000"))
+    # Suspicious entries go first; both lists keep the earliest.
+    suspicious = flagged.result()
+    if include_all:
+        entries_out = suspicious + plain.result()
     else:
-        entries_out = all_entries
+        entries_out = suspicious + plain.result()[:max(0, _CAP - len(suspicious))]
+    entries_out.sort(key=_when)
+
+    search: Optional[dict[str, Any]] = None
+    if words:
+        search = {
+            "contains": contains,
+            "event_ids": ids_to_use,
+            "all_records": not failed_files and _covers_every_log(evtx, files),
+            "matches": total,
+            "first_utc": first_raw,
+            "last_utc": last_raw,
+        }
 
     duration_ms = int((time.monotonic() - t_start) * 1000)
 
@@ -662,7 +786,7 @@ def parse_event_logs(
         invocation_id=invocation_id,
         cmd=cmd,
         returncode=0,
-        stdout_lines=result.stdout.count("\n"),
+        stdout_lines=stdout_lines,
         stderr_excerpt=stderr_excerpt,
         parsed_record_count=total,
         duration_ms=duration_ms,
@@ -673,7 +797,9 @@ def parse_event_logs(
             "csv_files":        [str(f) for f in csv_files],
             "suspicious_count": len(suspicious),
             "event_id_counts":  event_id_counts,
-            "capped":           (not include_all and total > CAP),
+            "capped":           (not include_all and total > _CAP),
+            "failed_files":     failed_files,
+            **({"search": search} if search else {}),
         },
     )
 
@@ -685,7 +811,10 @@ def parse_event_logs(
         "run_ts_utc":       datetime.now(timezone.utc).isoformat(),
         "total_entries":    total,
         "entries_returned": len(entries_out),
-        "entries_capped":   (not include_all and total > CAP),
+        "entries_capped":   (not include_all and total > _CAP),
+        "suspicious_total": suspicious_total,
+        "failed_files":     failed_files,
+        **({"search": {**search, "first": first, "last": last}} if search else {}),
         "entries":          entries_out,
         "suspicious":       suspicious,
         "event_id_counts":  event_id_counts,
@@ -693,6 +822,8 @@ def parse_event_logs(
         "duration_ms":      duration_ms,
         "error":            None,
         "analyst_note": (
+            (f"INCOMPLETE: {len(failed_files)} log file(s) could not be read, see "
+             "failed_files. " if failed_files else "") +
             "Event log entries are CONFIRMED — they are recorded by the Windows kernel "
             "and are difficult to forge without leaving traces. "
             "4688 process creation CONFIRMS a process ran IF command-line auditing was enabled. "

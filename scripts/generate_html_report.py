@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from mcp_server.tools.changes import list_persistence  # noqa: E402
 from mcp_server.tools.groups import answered, group_rows  # noqa: E402
+from mcp_server.tools.wording import unchecked_words  # noqa: E402
 from mcp_server.tools.grounding import (  # noqa: E402
     _quoted_contains,
     _quoted_values,
@@ -73,7 +74,14 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;v
 th{color:var(--mut);font-weight:600}.ok{color:var(--ok)}.mid{color:var(--mid)}.bad{color:var(--bad)}
 .tag{font:600 12px ui-monospace,monospace}summary{cursor:pointer;color:var(--mut);font-size:13px}
 td:first-child{white-space:nowrap}
+.alarm{border:5px solid var(--bad);border-radius:8px;background:var(--card);padding:16px 18px;margin:18px 0}
+.alarm h2{color:var(--bad);font-size:30px;line-height:1.2;margin:0 0 8px}
 """
+
+# Not forensic tools: a refused finding is not a part of the evidence left unread.
+_NOT_TOOLS = {"record_finding", "record_timeline_event", "approve_finding", "provenance_tag"}
+_ALARM = "TOOLS FAILED: WHAT THEY READ IS NOT COVERED"
+_MARK, _END = "<!-- casefile-warnings -->", "<!-- /casefile-warnings -->"
 
 
 def _load(path: Path, default):
@@ -95,6 +103,66 @@ def _audit(path: Path) -> dict[str, dict]:
     except OSError:
         pass
     return entries
+
+
+def _reason(why: str) -> str:
+    """One readable line: not a whole command line or a progress bar."""
+    why = " ".join(why.split())
+    if timed := re.search(r"timed out after \d+ ?(?:seconds|s\b)", why):
+        return timed.group()
+    if why.startswith("Command '") or "Progress:" in why:
+        return "stopped with an error (details in audit/mcp.jsonl)"
+    return why if len(why) <= 200 else why[:200] + " ..."
+
+
+def _which(entry: dict) -> str:
+    """The tool, with the memory plugin: one plugin working says nothing of another."""
+    plugin = entry.get("plugin")
+    return f"{entry.get('tool')} {plugin}" if plugin else str(entry.get("tool"))
+
+
+def _failures(audit: dict) -> list[str]:
+    """One line for each way a tool failed, fully or in part, oldest first."""
+    entries = [e for e in audit.values() if e.get("tool") not in _NOT_TOOLS]
+    lines: dict[tuple[str, str], int] = {}
+    for position, entry in enumerate(entries):
+        unread = entry.get("failed_files") or []
+        if entry.get("returncode") not in (0, None):
+            why = str(entry.get("error") or entry.get("stderr_excerpt") or "no reason recorded")
+        elif unread:
+            why = f"{len(unread)} file(s) could not be read: {'; '.join(map(str, unread[:3]))}"
+        else:
+            continue
+        lines[(_which(entry), _reason(why))] = position
+    out = []
+    for (tool, why), position in lines.items():
+        later = any(_which(e) == tool and e.get("returncode") == 0 and not e.get("failed_files")
+                    for e in entries[position + 1:])
+        reads = next((what for prefix, what in _SOURCES.items() if tool.startswith(prefix)), "")
+        name = f"{reads[0].upper()}{reads[1:]} ({tool})" if reads else tool
+        out.append(f"{name}: {why}" + (" (a later call of this tool worked)" if later else ""))
+    return out
+
+
+def _mark_written_reports(reports: Path, failed: list[str]) -> None:
+    """Put the warnings at the top of the investigation's own written reports."""
+    for path in sorted(reports.glob("*.md")):
+        if path.is_symlink():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if text.startswith(_MARK) and _END in text:
+            text = text.split(_END, 1)[1].lstrip("\n")
+        claims = [line.strip()[:300] for line in text.splitlines() if unchecked_words(line)]
+        block = []
+        if failed:
+            block += [f"# ⚠ {_ALARM}", "", *(f"- {line}" for line in failed), ""]
+        if claims:
+            block += ['## Read "first", "only" and "never" below as "seen", not as proof', "",
+                      "Code checks these words in recorded findings, not in this written text:", "",
+                      *(f"> {line}" for line in claims[:30]), ""]
+        if block:
+            text = "\n".join([_MARK, *block, _END, "", text])
+        path.write_text(_KEY_ARGUMENT.sub("[key hidden]", text), encoding="utf-8", errors="replace")
 
 
 def _table(headers, rows) -> str:
@@ -241,6 +309,9 @@ def build(case: Path) -> Path:
     warnings = [(c["time_utc"], c["last_time_utc"], c["kind"][14:-1], c["name"], c["count"], c["runs"][:300])
                 for c in everything if c["kind"].startswith("rule warning")]
     audit = _audit(case / "audit" / "mcp.jsonl")
+    failed = _failures(audit)
+    alarm = (f'<div class="alarm" role="alert"><h2>⚠ {_ALARM}</h2><ul>'
+             f'{"".join(f"<li>{escape(line)}</li>" for line in failed)}</ul></div>' if failed else "")
     group_html = _group_sections(everything, _load(analysis / "group_answers.json", {}), not_checked)
 
     events = sorted(
@@ -273,6 +344,7 @@ def build(case: Path) -> Path:
 <title>CaseFile report: {escape(case.name)}</title><style>{_CSS}</style></head><body><main>
 <h1>CaseFile report: {escape(case.name)}</h1>
 <p class="mut">Generated {generated}. All times are UTC. Findings are drafts until an examiner approves them.</p>
+{alarm}
 <p>{len(findings)} findings; {escape(summary)}. "Proven" means the quoted words are on one evidence row.
 It does not mean the interpretation is right.</p>
 <h2>Timeline written by the investigation</h2>
@@ -297,6 +369,7 @@ It does not mean the interpretation is right.</p>
     out = case / "reports" / "report.html"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(_KEY_ARGUMENT.sub("[key hidden]", page), encoding="utf-8", errors="replace")
+    _mark_written_reports(out.parent, failed)
     return out
 
 

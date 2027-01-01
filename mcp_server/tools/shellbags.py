@@ -188,7 +188,8 @@ def parse_shellbags(
     Args:
         hive_dir:
             Directory containing extracted user registry hive files.
-            SBECmd needs NTUSER.DAT and/or UsrClass.dat here.
+            SBECmd needs NTUSER.DAT and/or UsrClass.dat here, or in one
+            subfolder per user.
             Extract from C:\\Users\\[username]\\ on the image.
             Example: /cases/cr01/analysis/user_hives/
 
@@ -255,10 +256,9 @@ def parse_shellbags(
         return _error_result(invocation_id, hive_dir, str(exc), int((time.monotonic() - t_start) * 1000))
 
     # Check for required hive files
-    hive_files = list(hive_path.glob("NTUSER.DAT")) + \
-                 list(hive_path.glob("ntuser.dat")) + \
-                 list(hive_path.glob("UsrClass.dat")) + \
-                 list(hive_path.glob("usrclass.dat"))
+    # Hives are kept one folder per user, and SBECmd reads subfolders itself.
+    hive_files = [p for p in hive_path.rglob("*")
+                  if p.name.lower() in ("ntuser.dat", "usrclass.dat") and p.is_file()]
 
     if not hive_files:
         duration_ms = int((time.monotonic() - t_start) * 1000)

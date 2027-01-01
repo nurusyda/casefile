@@ -411,10 +411,13 @@ def list_persistence(
     if evtx_dir.is_dir() and any(evtx_dir.glob("*.evtx")):
         event_ids = sorted(set(PERSISTENCE_EVENT_IDS + OUTBOUND_EVENT_IDS))
         result = parse_event_logs(str(evtx_dir), event_ids=event_ids,
-                                  output_dir=str(run_dir / "evtx"), include_all=True)
+                                  output_dir=str(run_dir / "evtx"), include_all=False)  # read from the CSVs
         if result.get("error"):
             not_checked.append(f"event logs: {result['error']}")
         else:
+            if result.get("failed_files"):
+                not_checked.append(f"event logs: {len(result['failed_files'])} file(s) could not be "
+                                   f"read: {'; '.join(result['failed_files'][:5])}")
             skipped = 0
             sysmon = False
 

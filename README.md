@@ -497,12 +497,20 @@ lets us enforce architectural anti-hallucination guarantees (registered-tool gat
 read-only evidence paths, TTY-only approval) that a prompt-layer extension cannot
 provide.
 
-CaseFile wraps 24 MCP tools (13 forensic parsers plus a change list, correlation, findings, RAG,
+CaseFile wraps 25 MCP tools (14 forensic parsers plus a change list, correlation, findings, RAG,
 and accuracy workflow tools) as typed, structured Python functions. Claude Code
 calls these tools over the MCP protocol — it never sees raw shell output. Every
 tool call is logged to an append-only audit trail. The grounding verifier runs
 post-investigation to check every claim against tool output. The approve gate
 requires a human TTY and password — the AI cannot approve its own findings.
+
+- **Failed tools** are listed in large letters at the top of the report, both
+  `report.html` and the investigation's own written report.
+- **Words about all records** ("first", "earliest", "latest", "only", "never",
+  "always") are refused in a finding unless a cited call searched every record
+  (`parse_event_logs(contains=[...])`). Otherwise it is written "first one seen".
+- **Large servers:** event logs are read one file per process and never held in
+  memory all at once; time limits grow with the size of the input.
 
 ```mermaid
 %%{init: {'theme':'default', 'themeVariables': {'fontFamily':'system-ui'}}}%%
@@ -516,7 +524,7 @@ flowchart TB
             CL[/"CLAUDE.md<br/>prompt-based laws"/]
         end
 
-        subgraph MCPS["🟢 CaseFile MCP Server — 24 tools"]
+        subgraph MCPS["🟢 CaseFile MCP Server — 25 tools"]
             direction TB
             B[FastMCP entrypoint]
             FP["Forensic parsers ×13<br/>amcache · prefetch · evtx<br/>registry · mft · memory<br/>shellbags · lnk · jumplists<br/>hayabusa · vol_pslist<br/>vol_netscan · usn"]
@@ -591,7 +599,7 @@ fundamentally different approaches:
   architecture, and a browser-based Examiner Portal. Strength is production
   readiness and comprehensive artifact coverage.
 
-CaseFile has 24 MCP-registered tools vs. Valhuntir's broader tool suite. CaseFile
+CaseFile has 25 MCP-registered tools vs. Valhuntir's broader tool suite. CaseFile
 prioritizes anti-hallucination architecture; Valhuntir prioritizes workflow
 completeness. They're different shapes of solution — not head-to-head competitors.
 
@@ -644,6 +652,7 @@ Detailed comparison: [docs/COMPARISON.md](docs/COMPARISON.md).
 | `parse_lnk()` | LECmd.dll | Shortcut file analysis |
 | `parse_jumplists()` | JLECmd.dll | Jump List analysis |
 | `parse_usn_journal()` | MFTECmd.dll ($J mode) | NTFS USN Change Journal — file change/delete history |
+| `parse_powershell_text()` | Python | PowerShell history files and transcripts |
 | `parse_volatility_pslist()` | Volatility 3 | Dedicated process listing |
 | `parse_volatility_netscan()` | Volatility 3 | Dedicated network connections |
 | `correlate_evidence()` | Deterministic engine | 4-source cross-correlation verdict |
@@ -673,7 +682,7 @@ pytest tests/ -q
 ```
 casefile/
 ├── mcp_server/
-│   ├── server.py                # FastMCP server — 24 tools registered
+│   ├── server.py                # FastMCP server — 25 tools registered
 │   └── tools/
 │       ├── amcache.py           parse_amcache()
 │       ├── prefetch.py          parse_prefetch()
@@ -686,6 +695,8 @@ casefile/
 │       ├── lnk.py               parse_lnk()
 │       ├── jumplists.py         parse_jumplists()
 │       ├── usn.py               parse_usn_journal()
+│       ├── ps_text.py           parse_powershell_text()
+│       ├── wording.py           "first"/"only"/"never" need a full search
 │       ├── vol_pslist.py        parse_volatility_pslist()
 │       ├── vol_netscan.py       parse_volatility_netscan()
 │       ├── timeline_check.py    check_timeline_contradictions()

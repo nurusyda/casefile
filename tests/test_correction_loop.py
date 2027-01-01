@@ -64,7 +64,7 @@ elif os.environ["MODE"] == "fix":
     finding(["madeup_a.exe", "4321"], supersedes="F-casefile-001")
 elif os.environ["MODE"] == "ungrounded":
     record_finding("t", "o", "i", "INFERRED", "x", "x", supersedes="F-casefile-001",
-                   evidence_quotes=[{"tool": "RECmd", "claim": "never ran"}])
+                   evidence_quotes=[{"tool": "RECmd", "claim": "did not run"}])
 print("x" * 200)
 print("TASK_COMPLETE")
 '''
