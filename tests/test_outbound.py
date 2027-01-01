@@ -71,3 +71,15 @@ def test_the_same_thing_is_one_row_with_a_count():
 def test_other_events_with_the_same_number_are_ignored():
     assert _list(_row("6", "Microsoft-Windows-FilterManager", connection="x01"),
                  _row("1102", "Microsoft-Windows-Eventlog", Value="x02")) == []
+
+
+def test_help_text_in_a_script_names_no_computer():
+    """As the parser writes a script: escaped, with ", " for line breaks, in parts."""
+    first = ("filter Get-Thing {, &lt;#,     .EXAMPLE,     Get-Thing -ComputerName SERVER1, "
+             "#&gt;,     param(), }, # Get-Thing -ComputerName commented, "
+             "Throw \"-ComputerName or -OUName must be given\", "
+             "Get-WmiObject Win32_Share -ComputerName real01, &lt;#,     \\\\example2\\share")
+    second = ("    .EXAMPLE,     Get-Thing -ComputerName SERVER3, #&gt;, "
+              "Enter-PSSession real02")
+    rows = _list(_row("4104", _PS, ScriptBlockText=first), _row("4104", _PS, ScriptBlockText=second))
+    assert sorted({r["name"] for r in rows}) == ["real01", "real02"]

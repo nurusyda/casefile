@@ -45,7 +45,7 @@ TOOL_PATHS = [Path(EVTXECMD_BIN.split()[-1]).parent, Path(RECMD_BIN.split()[-1])
               Path(HAYABUSA_BIN), Path(RULES_DIR), Path(RULES_CONFIG)]
 
 
-_INPUTS = ("evtx", "Tasks", "Startup", "OBJECTS.DATA")
+_INPUTS = ("evtx", "Tasks", "Startup", "OBJECTS.DATA", "MFT", "UsnJrnl_J", "ps_history")
 
 
 def _stamps(path: Path) -> list[tuple]:

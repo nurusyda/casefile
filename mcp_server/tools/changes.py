@@ -29,6 +29,7 @@ from mcp_server.tools._shared import (
     audit_log,
 )
 from mcp_server.tools import reuse
+from mcp_server.tools.movement import Commands, list_movement
 from mcp_server.tools.event_logs import parse_event_logs
 from mcp_server.tools.hayabusa import parse_hayabusa
 from mcp_server.tools.outbound import EVENT_IDS as OUTBOUND_EVENT_IDS
@@ -371,9 +372,13 @@ def list_persistence(
     """List every service, scheduled task, WMI subscription, start-up entry,
     new account, group change, persistence command and remote PowerShell command
     that does more than read, plus the serious Sigma rule warnings, plus
-    "outbound": every other computer this one logged on to or sent commands to.
+    "outbound": every other computer this one logged on to or sent commands to,
+    plus "file_activity": large archives, many files gathered in one folder,
+    documents and programs deleted and made again, wiped files, upload pages,
+    typed web addresses, network drives and commands that send a file.
 
-    Judge every item, every rule warning and every outbound computer returned.
+    Judge every item, every rule warning, every outbound computer and every
+    file_activity entry returned.
     Do not only look for names you already suspect.
 
     analysis_dir: the case's analysis folder (holds evtx/, the SYSTEM and
@@ -421,6 +426,7 @@ def list_persistence(
     items: list[dict[str, str]] = []
     warnings: list[dict[str, Any]] = []
     outbound = Outbound()
+    commands = Commands()
     not_checked: list[str] = []
 
     evtx_dir = source_dir / "evtx"
@@ -443,6 +449,7 @@ def list_persistence(
                 for row in rows:
                     sysmon = sysmon or (row.get("Provider") or "") == _SYSMON
                     outbound.add(row, source_file)
+                    commands.add(row, source_file)
                     yield row
 
             for path in sorted((run_dir / "evtx").rglob("*.csv")):
@@ -505,6 +512,10 @@ def list_persistence(
     else:
         not_checked.append("the WMI database (OBJECTS.DATA) was not extracted")
 
+    activity, unseen, activity_failed = list_movement(source_dir, run_dir, commands)
+    failed = failed or activity_failed
+    not_checked += unseen
+
     merged = _merge([i for i in items if i["name"] or i["runs"]])
     listed = [i for i in merged if _in_window(i, since, until)]
     # Windows' own tasks number in the hundreds. Keep those inside a window the
@@ -521,6 +532,7 @@ def list_persistence(
     not_checked.append("drivers loaded without a service event are not listed")
     warnings = [w for w in warnings if _in_window(w, since, until)]
     others = [o for o in outbound.rows() if _in_window(o, since, until)]
+    activity = [a for a in activity if _in_window(a, since, until)]
     not_checked.append("outbound: only what event logs record is listed. A file copy with the "
                        "logged-on account, or a connection seen only in memory or a firewall, is not")
 
@@ -530,7 +542,7 @@ def list_persistence(
         with csv_file.open("w", newline="", encoding="utf-8", errors="replace") as fh:
             writer = csv.DictWriter(fh, fieldnames=COLUMNS)
             writer.writeheader()
-            writer.writerows(listed + warnings + others)
+            writer.writerows(listed + warnings + others + activity)
     except OSError as exc:
         not_checked.append(f"the CSV could not be written: {exc}")
         csv_file = None
@@ -543,6 +555,9 @@ def list_persistence(
         "outbound": [{k: v for k, v in o.items() if k != "source_file"}
                      for o in others[:_MAX_RETURNED]],
         "outbound_capped": len(others) > _MAX_RETURNED,
+        "file_activity": [{k: v for k, v in a.items() if k != "source_file"}
+                          for a in activity[:_MAX_RETURNED]],
+        "file_activity_capped": len(activity) > _MAX_RETURNED,
         # File paths are long and only the CSV needs them: a reply that is too
         # big reaches the AI as a file, which it may only skim.
         "items": [{k: v for k, v in i.items() if k != "source_file"} for i in listed[:_MAX_RETURNED]],

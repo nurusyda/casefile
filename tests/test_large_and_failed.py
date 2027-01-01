@@ -376,3 +376,45 @@ def test_the_html_report_opens_with_the_warning(case, monkeypatch):
     page = report.build(case).read_text()
     assert re.search(r'class="alarm".*TOOLS FAILED.*hayabusa timed out', page, re.DOTALL)
     assert page.index('class="alarm"') < page.index("Timeline written")
+
+
+@pytest.mark.parametrize("new_name", [
+    "ZZZZZZZZ.ZZZ", "Z" * 40, "reportsaBBBBBBBB.BBBBBBBB", "tAAAAAAAAAAAAA.AAA", "A.AAA",
+    "sharedfolderZZ.ZZZ",
+])
+def test_wipe_names_are_recognised_with_part_of_the_path_in_front(new_name):
+    assert usn._WIPE_NAME.search(new_name)
+
+
+@pytest.mark.parametrize("new_name", [
+    "report.docx", "aaa.txt", "setup.msi", "IMG_0000.jpg", "ZZZ", "address.css", "file.tmp",
+    "buzz.dll",
+])
+def test_ordinary_names_are_not_wipe_names(new_name):
+    assert not usn._WIPE_NAME.search(new_name)
+
+
+def test_a_wipe_with_a_prefix_is_detected(case, monkeypatch):
+    when = "2024-03-03 03:03:03.0000000"
+    rows = [_change(1, "secret.db", when, "DataOverwrite|Close", 7),
+            _change(2, "secret.db", when, "RenameOldName", 7),
+            _change(3, "foldernameAAAAAAAA.AAAAAAAA", when, "RenameNewName", 7),
+            _change(4, "foldernameAAAAAAAA.AAAAAAAA", when, "FileDelete|Close", 7)]
+    path, _ = _journal(case, monkeypatch, rows)
+    found = usn.parse_usn_journal(str(path))["sdelete_sequences"]
+    assert [s["original_name"] for s in found] == ["secret.db"]
+
+
+def test_many_renames_per_file_do_not_push_other_wipes_out(case, monkeypatch):
+    when = "2024-03-03 03:03:03.0000000"
+    rows, usn_number = [], iter(range(1, 10_000))
+    for entry in range(1, 41):
+        rows.append(_change(next(usn_number), f"doc{entry}.db", when, "DataOverwrite|Close", entry))
+        rows.append(_change(next(usn_number), f"doc{entry}.db", when, "RenameOldName", entry))
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            rows.append(_change(next(usn_number), letter * 12, when, "RenameNewName", entry))
+        rows.append(_change(next(usn_number), "Z" * 12, when, "FileDelete|Close", entry))
+    path, _ = _journal(case, monkeypatch, rows)
+    monkeypatch.setattr(usn, "_MAX_HELD", 200)  # far fewer than the 1160 records
+    result = usn.parse_usn_journal(str(path))
+    assert len(result["sdelete_sequences"]) == 40

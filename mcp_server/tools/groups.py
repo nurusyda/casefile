@@ -13,7 +13,8 @@ import re
 from typing import Any
 
 ANSWERS = ("bad", "normal", "unknown")
-SECTIONS = {"O": "other computers", "R": "rule warnings", "P": "created or set to start"}
+SECTIONS = {"O": "other computers", "R": "rule warnings",
+            "F": "data gathered, packed, sent or wiped", "P": "created or set to start"}
 # GUIDs, and hex with a digit in it that is long enough to be a random name.
 _RANDOM = re.compile(r"(?<![a-z0-9])(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
                      r"|(?=[a-f]*[0-9])[0-9a-f]{5,})(?![a-z0-9])")
@@ -33,6 +34,12 @@ def _key(row: dict[str, str]) -> tuple[str, ...]:
         return "O", row.get("name", "")
     if kind.startswith("rule warning"):
         return "R", kind, row.get("name", "")
+    if kind.startswith("files: "):
+        # Folders a few levels down belong together: one wipe, one group.
+        name = row.get("name", "")
+        if kind == "files: wiped":
+            name = "\\".join(name.split("\\")[:4])
+        return "F", kind, _shape(name), row.get("account", "").lower()
     return ("P", kind, _shape(row.get("name", "")), _shape(row.get("runs", "")),
             row.get("account", "").lower())
 

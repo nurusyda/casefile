@@ -34,8 +34,9 @@ _MAX_CONTEXT = 30_000
 
 _ASK = """GROUP ANSWERS.
 A computer is under investigation. Code listed what was created or set to start
-on it, what a rule scanner warned about, and the other computers it logged on to
-or sent commands to. The entries are split into groups.
+on it, what a rule scanner warned about, the other computers it logged on to or
+sent commands to, and where data was gathered, packed, sent or wiped. The
+entries are split into groups.
 
 Answer for EVERY group:
   "bad"      part of an intrusion, or harmful

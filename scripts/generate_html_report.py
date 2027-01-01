@@ -311,7 +311,10 @@ def build(case: Path) -> Path:
         f'<p><strong>The code-made lists below were reused, not built again.</strong> They were built '
         f'{escape(r["built_utc"].replace("T", " "))} UTC (call {escape(r["from_call"][:8])}) from the same '
         "evidence, code and settings.</p>" for r in reused)
-    changes = [c for c in everything if not c["kind"].startswith(("rule warning", "outbound: "))]
+    changes = [c for c in everything
+               if not c["kind"].startswith(("rule warning", "outbound: ", "files: "))]
+    activity = [(c["time_utc"], c["last_time_utc"], c["kind"][7:], c["name"], c["account"],
+                 c["runs"][:300], c["count"]) for c in everything if c["kind"].startswith("files: ")]
     others = [(f'{c["name"]} ({c["address"]})' if c["address"] else c["name"], c["time_utc"], c["last_time_utc"], c["kind"][10:], c["account"], c["runs"],
                c["count"]) for c in everything if c["kind"].startswith("outbound: ")]
     warnings = [(c["time_utc"], c["last_time_utc"], c["kind"][14:-1], c["name"], c["count"], c["runs"][:300])
@@ -373,6 +376,9 @@ It does not mean the interpretation is right.</p>
 <h2>What this computer did to other computers, listed by code</h2>
 <p class="mut">{len(others)} entries, grouped by computer. Nothing here is judged: mail and administration are in it too.</p>
 {_table(["computer", "first seen", "last seen", "how", "account", "command or program", "times"], others[:_MAX_LISTED]) if others else '<p class="mid">None recorded. See "Not checked".</p>'}
+<h2>Data gathered, packed, sent or wiped, listed by code</h2>
+<p class="mut">{len(activity)} entries. Nothing here is judged: backups, installers and ordinary copying are in it too.</p>
+{_table(["first seen", "last seen", "what", "name", "account", "detail", "times"], activity[:_MAX_LISTED]) if activity else '<p class="mid">None recorded. See "Not checked".</p>'}
 <h2>Warnings from the rule scanner, run by code</h2>
 <p class="mut">{len(warnings)} serious rules matched. A warning is a pattern, not a verdict.</p>
 {_table(["first seen", "last seen", "level", "rule", "times", "example"], warnings) if warnings else '<p class="mid">None, or the scanner did not run. See "Not checked".</p>'}

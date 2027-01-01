@@ -8,6 +8,7 @@ The list makes no judgement: mail, file shares and management tools are in it.
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 from typing import Any
@@ -38,7 +39,9 @@ _COMMANDS = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     # \\computer\share, and "sc \\computer create".
     rf"(?<![\w\\:])\\\\(?P<t>{_HOST})(?=\\[\w$]|[ \t]+(?:create|start|config|query)\b)",
 ))
-_COMMENTS = re.compile(r"<#.*?#>|^[ \t]*#[^\r\n]*", re.DOTALL | re.MULTILINE)
+_BLOCK_COMMENT = re.compile(r"<#.*?#>", re.DOTALL)
+# A line comment; the parser writes a script's line breaks as ", ".
+_LINE_COMMENT = re.compile(r"(?:^|(?<=, ))[ \t]*#(?!>)[^\r\n]*?(?=, |\r|$)", re.MULTILINE)
 _CMDLET = re.compile(r"\b[A-Za-z]+-[A-Za-z]+\b")
 _BINDING = re.compile(r'ParameterBinding\(([\w-]+)\): name="(?:ComputerName|CN|ConnectionUri)"; value="([^"]*)"')
 _IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
@@ -65,6 +68,24 @@ def _host(value: str) -> str:
     if _IPV4.fullmatch(value) or value.startswith("@"):
         return value
     return value.split(".")[0].rstrip("$")
+
+
+# What a script says to the user is not a command it ran.
+_MESSAGE = re.compile(r"\b(?:throw|Write-(?:Warning|Verbose|Debug|Error|Host|Output))\b[ \t]+"
+                      r"(?:\"[^\"\r\n]*\"|'[^'\r\n]*')", re.IGNORECASE)
+
+
+def _code(script: str) -> str:
+    """A script block without its comments, whose examples name made-up computers.
+
+    The parser leaves < and > as &lt; and &gt;. A long script is logged in parts,
+    so a comment can start in one part and end in another.
+    """
+    text = _BLOCK_COMMENT.sub("", html.unescape(script))
+    if "#>" in text:  # this part began inside a comment
+        text = text.split("#>", 1)[1]
+    text = text.split("<#", 1)[0]  # and this one ends inside a comment
+    return _MESSAGE.sub("", _LINE_COMMENT.sub("", text))
 
 
 def _account(domain: str, user: str) -> str:
@@ -141,7 +162,7 @@ class Outbound:
                     self._hit(row, "PowerShell command", target, (row.get("UserName") or "").lower(),
                               f"{command} -ComputerName {value}", command, source_file)
         elif eid == "4104":
-            self._from_text(row, "PowerShell command", _COMMENTS.sub("", d.get("ScriptBlockText", "")),
+            self._from_text(row, "PowerShell command", _code(d.get("ScriptBlockText", "")),
                             sid, source_file)
         elif eid in ("1", "4688"):
             program = (d.get("Image") or d.get("NewProcessName") or "").rsplit("\\", 1)[-1]

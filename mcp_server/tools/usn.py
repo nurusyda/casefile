@@ -83,8 +83,10 @@ _REASON_DATA_OVERWRITE = "DATA_OVERWRITE"
 _REASON_DATA_TRUNCATION = "DATA_TRUNCATION"
 _REASON_CLOSE = "CLOSE"
 
-# SDelete renames its target to one repeated letter (AAAA.AAA ... ZZZZ.ZZZ).
-_WIPE_NAME = re.compile(r"^([A-Z])\1{2,}(\.\1{2,})*$", re.IGNORECASE)
+# SDelete renames its target to one repeated letter (AAAA.AAA ... ZZZZ.ZZZ), and
+# part of the folder path can be left in front of the run. So the END of the name
+# counts: a long run of one letter, or dotted parts made of that one letter.
+_WIPE_NAME = re.compile(r"([A-Z])(?:\1{7,}(?:\.\1+)*|\1*(?:\.\1{2,})+)$", re.IGNORECASE)
 
 # Anti-forensics: SDELETE produces this sequence on a target file:
 #   DATA_OVERWRITE (multiple) → DATA_TRUNCATION → RENAME_OLD_NAME →
@@ -252,7 +254,7 @@ def _scan(path: Path, names: list[str], reasons: set[str], since: str, until: st
             hold(deleted, row, _MAX_RECORDS)
         if flags & _SDELETE_REASONS:
             wiped.add(file_of(row))
-        if _REASON_RENAME_NEW in flags and _WIPE_NAME.match(name):
+        if _REASON_RENAME_NEW in flags and _WIPE_NAME.search(name):
             renamed.add(file_of(row))
         full = f"{row.get('ParentPath') or ''}\\{lower}".lower()
         if any(sp in full for sp in _SUSPICIOUS_PATHS):
@@ -269,8 +271,21 @@ def _scan(path: Path, names: list[str], reasons: set[str], since: str, until: st
     chosen = set(sorted(both)[:_MAX_RECORDS])
     wiped_records: list[dict[str, Any]] = []
     if chosen:
+        # A wiper renames a file many times: keep the first record of each step,
+        # or a few hundred files fill the limit and the rest are lost.
+        kept: dict[tuple, set] = defaultdict(set)
         for row, _ in rows():
-            if file_of(row) in chosen:
+            key = file_of(row)
+            if key not in chosen:
+                continue
+            entry = _entry(row)
+            steps = set(entry["reasons"]) & (_SDELETE_REASONS | {_REASON_DELETE})
+            if entry["is_rename_old"]:
+                steps.add("OLD_NAME")
+            if entry["is_rename_new"] and _WIPE_NAME.search(entry["name"] or ""):
+                steps.add("WIPE_NAME")
+            if steps - kept[key]:
+                kept[key] |= steps
                 hold(wiped_records, row, _MAX_HELD)
 
     found.update(matched=matched, deleted=deleted, suspicious=suspicious, evtx=evtx,
@@ -299,7 +314,7 @@ def _detect_sdelete_sequences(entries: list[dict]) -> list[dict]:
         for rec in group:
             reasons_seen.update(rec.get("reasons", []))
 
-        renamed = any(rec["is_rename_new"] and _WIPE_NAME.match(rec["name"] or "") for rec in group)
+        renamed = any(rec["is_rename_new"] and _WIPE_NAME.search(rec["name"] or "") for rec in group)
         if not (renamed and _REASON_DELETE in reasons_seen and reasons_seen & _SDELETE_REASONS):
             continue
 
