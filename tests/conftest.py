@@ -21,6 +21,8 @@ def _clear_casefile_env(monkeypatch, tmp_path) -> None:
         monkeypatch.delenv(var, raising=False)
     # Result CSVs must not land in the repo's analysis/ folder during tests.
     monkeypatch.setattr("mcp_server.tools._shared._RESULT_BASE", tmp_path / "results_csv")
+    # The change list's fingerprint must not depend on what is installed here.
+    monkeypatch.setattr("mcp_server.tools.reuse.TOOL_PATHS", [])
     # Tool calls made by tests must not be written to the repo's real audit log.
     from mcp_server.tools import _shared
     real_audit_file = _shared._audit_file

@@ -50,7 +50,7 @@ def case(tmp_path, monkeypatch):
     (tmp_path / "findings.json").write_text("[]", encoding="utf-8")
     monkeypatch.setenv("CASEFILE_CASE_DIR", str(tmp_path))
     for module in (report, group_answers):
-        monkeypatch.setattr(module, "_changes", lambda analysis, not_checked: ROWS)
+        monkeypatch.setattr(module, "_changes", lambda analysis, not_checked, reused=None: ROWS)
     return tmp_path
 
 

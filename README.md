@@ -449,6 +449,15 @@ pip install -e . --break-system-packages
 
 ### Run on a Sample Case
 
+**First, allow two tools.** The repository's `.claude/settings.json` does not
+list them, and a run refuses any tool that is not listed. Add these two lines to
+`permissions.allow` in `.claude/settings.json`:
+
+```json
+"mcp__casefile__list_persistence",
+"mcp__casefile__parse_powershell_text",
+```
+
 ```bash
 # Extract artifacts from E01 (~2 min)
 bash scripts/ingest.sh /path/to/evidence.E01 CASE_NAME
@@ -470,6 +479,10 @@ CASEFILE_CASE_DIR=~/cases/CASE_NAME venv/bin/python3 scripts/generate_html_repor
 
 # The report also lists, by code, what the computer did to other computers:
 # logons with a given account, commands naming another computer, Remote Desktop.
+
+# These lists are slow to make on a large server, so they are made once. The
+# group answers and the report reuse them while the evidence, the code and the
+# settings are the same, and the report says so.
 
 # ralph.sh then has the AI answer every group on those lists: bad, normal or
 # unknown, with a reason. The report shows any item left unanswered.

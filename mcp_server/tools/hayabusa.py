@@ -296,6 +296,7 @@ def parse_hayabusa(
 
         result = {
             "csv_path": str(csv_out),
+            "exit_code": returncode,  # not 0: the warnings may be incomplete
             "total_events": parsed["total_events"],
             "by_level": parsed["by_level"],
             "high_and_critical": parsed["high_and_critical"][:_MAX_RETURNED],

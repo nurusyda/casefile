@@ -230,8 +230,9 @@ def _finding_html(finding: dict, checked: dict, audit: dict, review: dict) -> st
         f'{"".join(lines)}</article>')
 
 
-def _changes(analysis: Path, not_checked: list[str]) -> list[dict]:
-    """A fresh, undated change list: what the AI asked for must not limit it."""
+def _changes(analysis: Path, not_checked: list[str], reused: list | None = None) -> list[dict]:
+    """The undated change list: what the AI asked for must not limit it. When the
+    list was reused, what it was reused from is added to `reused`."""
     if not analysis.is_dir():
         not_checked.append("change list: the case has no analysis folder")
         return []
@@ -240,6 +241,8 @@ def _changes(analysis: Path, not_checked: list[str]) -> list[dict]:
         not_checked.append(f"change list: {result.get('error') or 'could not be written'}")
         return []
     not_checked += result.get("not_checked") or []
+    if reused is not None and result.get("reused"):
+        reused.append(result["reused"])
     csv.field_size_limit(10**9)
     with open(result["csv_file"], newline="", encoding="utf-8", errors="replace") as fh:
         return list(csv.DictReader(fh))
@@ -302,7 +305,12 @@ def build(case: Path) -> Path:
            and not any("changes_out" in str(p) for p in e.get("csv_files") or [])]
     not_checked = [f"the investigation never read: {what}" for tool, what in _SOURCES.items()
                    if not any(name.startswith(tool) for name in ran)]
-    everything = _changes(analysis, not_checked)
+    reused: list[dict] = []
+    everything = _changes(analysis, not_checked, reused)
+    reused_note = "".join(
+        f'<p><strong>The code-made lists below were reused, not built again.</strong> They were built '
+        f'{escape(r["built_utc"].replace("T", " "))} UTC (call {escape(r["from_call"][:8])}) from the same '
+        "evidence, code and settings.</p>" for r in reused)
     changes = [c for c in everything if not c["kind"].startswith(("rule warning", "outbound: "))]
     others = [(f'{c["name"]} ({c["address"]})' if c["address"] else c["name"], c["time_utc"], c["last_time_utc"], c["kind"][10:], c["account"], c["runs"],
                c["count"]) for c in everything if c["kind"].startswith("outbound: ")]
@@ -345,6 +353,7 @@ def build(case: Path) -> Path:
 <h1>CaseFile report: {escape(case.name)}</h1>
 <p class="mut">Generated {generated}. All times are UTC. Findings are drafts until an examiner approves them.</p>
 {alarm}
+{reused_note}
 <p>{len(findings)} findings; {escape(summary)}. "Proven" means the quoted words are on one evidence row.
 It does not mean the interpretation is right.</p>
 <h2>Timeline written by the investigation</h2>

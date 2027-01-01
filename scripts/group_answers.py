@@ -114,7 +114,10 @@ def main() -> int:
     out = case / "analysis" / "group_answers.json"
     out.unlink(missing_ok=True)  # older answers would be about an older list
     problems: list[str] = []
-    groups = group_rows(_changes(case / "analysis", problems))
+    reused: list[dict] = []
+    groups = group_rows(_changes(case / "analysis", problems, reused))
+    if reused:
+        print(f"[group_answers] reused the change list built {reused[0]['built_utc']} UTC")
     if not groups:
         print(f"[group_answers] No list to answer. {'; '.join(problems[:1])}".rstrip())
         return 0

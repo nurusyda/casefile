@@ -28,6 +28,7 @@ from mcp_server.tools._shared import (
     _enforce_case_root,
     audit_log,
 )
+from mcp_server.tools import reuse
 from mcp_server.tools.event_logs import parse_event_logs
 from mcp_server.tools.hayabusa import parse_hayabusa
 from mcp_server.tools.outbound import EVENT_IDS as OUTBOUND_EVENT_IDS
@@ -245,8 +246,8 @@ def _from_registry(out_dir: Path) -> list[dict[str, str]]:
     return items
 
 
-def _from_task_files(tasks_dir: Path) -> tuple[list[dict[str, str]], list[str]]:
-    items, unread = [], []
+def _from_task_files(tasks_dir: Path) -> tuple[list[dict[str, str]], list[str], int]:
+    items, unread, errors = [], [], 0
     for path in sorted(tasks_dir.rglob("*")):
         if path.is_symlink() or not path.is_file():
             continue
@@ -263,6 +264,7 @@ def _from_task_files(tasks_dir: Path) -> tuple[list[dict[str, str]], list[str]]:
             root = ET.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", text))
         except (OSError, ValueError, ET.ParseError) as exc:
             unread.append(f"task file {name}: {exc}")
+            errors += isinstance(exc, OSError)
             continue
         found: dict[str, list[str]] = {}
         for el in root.iter():
@@ -274,7 +276,7 @@ def _from_task_files(tasks_dir: Path) -> tuple[list[dict[str, str]], list[str]]:
         created = (found.get("Date") or [""])[0].replace("T", " ").rstrip("Z")
         items.append(_item(created, "scheduled task (file)", name, account,
                            "; ".join(commands), "task file", str(path)))
-    return items, unread
+    return items, unread, errors
 
 
 def _from_startup(startup_dir: Path) -> list[dict[str, str]]:
@@ -309,9 +311,10 @@ def _from_wmi(path: Path) -> list[dict[str, str]]:
             for name, cls in sorted(found)]
 
 
-def _rule_warnings(evtx_dir: Path, out_csv: Path) -> tuple[list[dict[str, Any]], int]:
-    """One row per serious Sigma rule, and how many medium warnings there were."""
-    parse_hayabusa(str(evtx_dir), output_path=str(out_csv), min_level="medium")
+def _rule_warnings(evtx_dir: Path, out_csv: Path) -> tuple[list[dict[str, Any]], int, int]:
+    """One row per serious Sigma rule, how many medium warnings there were, and
+    the scanner's exit code."""
+    scan = parse_hayabusa(str(evtx_dir), output_path=str(out_csv), min_level="medium")
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     medium = 0
     for r in _read_csv(out_csv):
@@ -331,7 +334,7 @@ def _rule_warnings(evtx_dir: Path, out_csv: Path) -> tuple[list[dict[str, Any]],
             row["count"] += 1
             row["time_utc"] = min(row["time_utc"], when)
             row["last_time_utc"] = max(row["last_time_utc"], when)
-    return sorted(groups.values(), key=lambda i: i["time_utc"]), medium
+    return sorted(groups.values(), key=lambda i: i["time_utc"]), medium, scan.get("exit_code", 0)
 
 
 def _merge(items: list[dict[str, str]]) -> list[dict[str, Any]]:
@@ -379,6 +382,9 @@ def list_persistence(
 
     To cite an item, quote cells from one row of the CSV with tool
     "PersistenceChanges" and this call's invocation_id.
+
+    A finished list is reused, and marked "reused", when the evidence, the code
+    and the settings are all the same. A list with a failed part is built again.
     """
     invocation_id = str(uuid.uuid4())
     t_start = time.monotonic()
@@ -401,7 +407,17 @@ def list_persistence(
         return {"invocation_id": invocation_id, "tool": TOOL_NAME, "error": str(exc),
                 "total": 0, "items": [], "outbound": [], "not_checked": [], "csv_file": None}
 
+    wanted = reuse.key(source_dir, since, until)
+    if wanted and (earlier := reuse.find(wanted)):
+        entry, result = earlier
+        _log(0, result["total"], csv_files=[result["csv_file"]], reused_from=entry["invocation_id"])
+        result.pop("invocation_id", None)
+        return {"invocation_id": invocation_id,
+                "reused": {"from_call": entry["invocation_id"], "built_utc": entry["ts"][:19]},
+                **result}
+
     run_dir = out_dir / invocation_id
+    failed = False  # a part that did not run: this list must not be reused
     items: list[dict[str, str]] = []
     warnings: list[dict[str, Any]] = []
     outbound = Outbound()
@@ -412,6 +428,7 @@ def list_persistence(
         event_ids = sorted(set(PERSISTENCE_EVENT_IDS + OUTBOUND_EVENT_IDS))
         result = parse_event_logs(str(evtx_dir), event_ids=event_ids,
                                   output_dir=str(run_dir / "evtx"), include_all=False)  # read from the CSVs
+        failed = bool(result.get("error") or result.get("failed_files"))
         if result.get("error"):
             not_checked.append(f"event logs: {result['error']}")
         else:
@@ -439,11 +456,16 @@ def list_persistence(
                 not_checked.append("no Sysmon events were found, so registry and file writes "
                                    "by programs are not recorded in these logs")
         try:
-            warnings, medium = _rule_warnings(evtx_dir, run_dir / "hayabusa.csv")
+            warnings, medium, code = _rule_warnings(evtx_dir, run_dir / "hayabusa.csv")
+            if code:
+                failed = True
+                not_checked.append(f"the rule scan ended with error code {code}; "
+                                   "its warnings may be incomplete")
             if medium:
                 not_checked.append(f"{medium} medium-level rule warnings are not listed here; "
                                    f"they are in {run_dir / 'hayabusa.csv'}")
         except Exception as exc:  # the scanner is optional; the list must still be made
+            failed = True
             not_checked.append(f"Sigma rules were not run: {exc}")
     else:
         not_checked.append("event logs: no .evtx files in the evtx folder")
@@ -451,6 +473,7 @@ def list_persistence(
     if any((source_dir / hive).is_file() for hive in _HIVES):
         result = parse_registry(str(source_dir), output_dir=str(run_dir / "registry"), include_all=True)
         if result.get("error"):
+            failed = True
             not_checked.append(f"registry: {result['error']}")
         else:
             items += _from_registry(run_dir / "registry")
@@ -459,7 +482,8 @@ def list_persistence(
 
     tasks_dir = source_dir / "Tasks"
     if tasks_dir.is_dir():
-        found, unread = _from_task_files(tasks_dir)
+        found, unread, errors = _from_task_files(tasks_dir)
+        failed = failed or bool(errors)
         items += found
         not_checked += unread[:20]
     else:
@@ -476,6 +500,7 @@ def list_persistence(
         try:
             items += _from_wmi(wmi)
         except (OSError, ValueError) as exc:
+            failed = failed or isinstance(exc, OSError)  # too large stays too large
             not_checked.append(f"WMI database: {exc}")
     else:
         not_checked.append("the WMI database (OBJECTS.DATA) was not extracted")
@@ -509,9 +534,8 @@ def list_persistence(
     except OSError as exc:
         not_checked.append(f"the CSV could not be written: {exc}")
         csv_file = None
-    _log(0, len(listed), **({"csv_files": [str(csv_file)]} if csv_file else {}))
 
-    return {
+    answer = {
         "invocation_id": invocation_id,
         "tool": TOOL_NAME,
         "error": None,
@@ -528,3 +552,15 @@ def list_persistence(
         "not_checked": not_checked,
         "csv_file": str(csv_file) if csv_file else None,
     }
+
+    note: dict[str, Any] = {"csv_files": [str(csv_file)]} if csv_file else {}
+    if wanted and csv_file and not failed:
+        result_file = out_dir / f"changes_{invocation_id}.json"
+        try:
+            result_file.write_text(json.dumps(answer), encoding="utf-8")
+            note.update(reuse_key=wanted, result_file=str(result_file),
+                        saved={str(p): reuse.file_hash(p) for p in (csv_file, result_file)})
+        except OSError:
+            pass  # the list is still good; it will only be built again
+    _log(0, len(listed), **note)
+    return answer
