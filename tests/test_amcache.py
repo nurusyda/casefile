@@ -364,3 +364,49 @@ class TestParseAmcacheIntegration:
             if e.get("first_run_utc")
         ]
         assert timestamps == sorted(timestamps), "Entries not sorted by timestamp"
+
+
+# ── The older table layout, and rows that cannot be read ─────────────────────
+
+# Windows 8.1 / Server 2012 R2: no Name column.
+OLD_LAYOUT_CSV = """\
+ProgramName,ProgramID,FileID,FileIDLastWriteTimestamp,SHA1,FullPath,FileSize,FileDescription,LinkDate,ProductName,CompanyName
+Unassociated,,100001,2024-01-10 09:00:00,AABBCC1122334455667788990011223344556677,C:\\Tools\\sample.exe,4096,Sample,,Sample Suite,Example Co
+Unassociated,,100002,2024-01-11 10:00:00,bbcc22334455667788990011223344556677aabb,C:\\Temp\\other.exe,8192,,,,
+"""
+
+
+def _run(tmp_path, content):
+    hive = tmp_path / "Amcache.hve"
+    hive.write_bytes(b"REGF")
+    out_dir = tmp_path / "amcache_out"
+    out_dir.mkdir()
+    (out_dir / "Amcache_UnassociatedFileEntries.csv").write_text(content, encoding="utf-8")
+    with patch("mcp_server.tools.amcache.run_tool",
+               return_value=SimpleNamespace(returncode=0, stdout="", stderr="")):
+        return parse_amcache(str(hive), output_dir=str(out_dir))
+
+
+def test_the_older_layout_is_read(tmp_path):
+    result = _run(tmp_path, OLD_LAYOUT_CSV)
+    assert result["error"] is None and result["total_entries"] == 2
+    first = result["entries"][0]
+    assert first["name"] == "sample.exe"
+    assert first["full_path"] == "C:\\Tools\\sample.exe"
+    assert first["sha1"] == "aabbcc1122334455667788990011223344556677"
+    assert first["first_run_utc"].startswith("2024-01-10")
+    assert first["file_size_bytes"] == 4096 and first["publisher"] == "Example Co"
+
+
+def test_rows_that_cannot_be_read_are_a_failure_not_zero_records(tmp_path):
+    result = _run(tmp_path, "Alpha,Beta\n1,2\n3,4\n")
+    assert "2 lines, none could be read" in result["error"]
+    assert result["failed_files"]
+    from mcp_server.tools import _shared
+    entry = json.loads(_shared._audit_file().read_text().splitlines()[-1])
+    assert entry["returncode"] == 1 and entry["failed_files"]
+
+
+def test_an_empty_table_is_not_a_failure(tmp_path):
+    result = _run(tmp_path, "ProgramName,FullPath,SHA1\n")
+    assert result["error"] is None and result["total_entries"] == 0

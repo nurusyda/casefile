@@ -65,6 +65,11 @@ _KNOWN_PUBLISHERS = [
 ]
 
 
+def _first(row: dict, *columns: str) -> str:
+    """The first of these columns with a value: the names differ by Windows version."""
+    return next((row[c].strip() for c in columns if row.get(c)), "")
+
+
 def _parse_amcache_csv(csv_text: str) -> list[dict[str, Any]]:
     """
     Parse AmcacheParser CSV output into a list of typed dicts.
@@ -72,6 +77,8 @@ def _parse_amcache_csv(csv_text: str) -> list[dict[str, Any]]:
     AmcacheParser --csv produces two files:
       *_InventoryApplicationFile.csv   ← per-file execution entries (main data)
       *_InventoryApplication.csv       ← per-application entries (metadata)
+    and, for the older hive layout (Windows 8.1 / Server 2012 R2):
+      *_UnassociatedFileEntries.csv    ← FullPath and no Name column
 
     We merge both. The 'source' field tracks which file each row came from.
     """
@@ -80,20 +87,22 @@ def _parse_amcache_csv(csv_text: str) -> list[dict[str, Any]]:
 
     for row in reader:
         # Normalise field names — AmcacheParser uses PascalCase
+        full_path = _first(row, "FullPath", "Path")
         entry: dict[str, Any] = {
-            "name":              row.get("Name", "").strip(),
-            "full_path":         row.get("FullPath", row.get("Path", "")).strip(),
-            "sha1":              row.get("SHA1", row.get("Sha1", "")).strip().lower(),
-            "first_run_utc":     _norm_ts(row.get("FileKeyLastWriteTimestamp",
-                                                   row.get("KeyLastWriteTimestamp", ""))),
-            "last_modified_utc": _norm_ts(row.get("LinkDate", "")),
-            "file_size_bytes":   _safe_int(row.get("Size", "")),
-            "publisher":         row.get("Publisher", "").strip(),
-            "product_name":      row.get("ProductName", "").strip(),
-            "description":       row.get("FileDescription", row.get("Description", "")).strip(),
-            "program_id":        row.get("ProgramId", "").strip(),
-            "file_id":           row.get("FileId", "").strip(),
-            "language":          row.get("Language", "").strip(),
+            "name":              _first(row, "Name") or full_path.rsplit("\\", 1)[-1],
+            "full_path":         full_path,
+            "sha1":              _first(row, "SHA1", "Sha1").lower(),
+            "first_run_utc":     _norm_ts(_first(row, "FileKeyLastWriteTimestamp",
+                                                 "KeyLastWriteTimestamp",
+                                                 "FileIDLastWriteTimestamp")),
+            "last_modified_utc": _norm_ts(_first(row, "LinkDate")),
+            "file_size_bytes":   _safe_int(_first(row, "Size", "FileSize")),
+            "publisher":         _first(row, "Publisher", "CompanyName"),
+            "product_name":      _first(row, "ProductName"),
+            "description":       _first(row, "FileDescription", "Description"),
+            "program_id":        _first(row, "ProgramId", "ProgramID"),
+            "file_id":           _first(row, "FileId", "FileID"),
+            "language":          _first(row, "Language", "LanguageID"),
             "source":            row.get("_source", "InventoryApplicationFile"),
         }
         # Drop empty-name ghost rows (blank lines AmcacheParser sometimes emits)
@@ -334,6 +343,7 @@ def parse_amcache(
         }
 
     all_entries: list[dict[str, Any]] = []
+    unread: list[str] = []  # tables of files that have rows but gave nothing
     for csv_file in csv_files:
         source_tag = csv_file.stem.replace(prefix + "_", "")
         raw_csv = csv_file.read_text(encoding="utf-8-sig", errors="replace")
@@ -342,6 +352,10 @@ def parse_amcache(
         tagged_csv = _inject_source_column(raw_csv, source_tag)
         parsed = _parse_amcache_csv(tagged_csv)
         all_entries.extend(parsed)
+        rows = sum(bool(line.strip()) for line in raw_csv.splitlines()[1:])
+        if rows and not parsed and ("FileEntries" in csv_file.name
+                                    or "ApplicationFile" in csv_file.name):
+            unread.append(f"{csv_file.name}: {rows} lines, none could be read (unknown columns)")
 
     # ── Sort by first_run_utc (ascending) — execution timeline ────────────────
     all_entries.sort(
@@ -370,17 +384,21 @@ def parse_amcache(
 
     duration_ms = int((time.monotonic() - t_start) * 1000)
 
+    # Records the parser wrote and we could not read are a failure, not "none".
+    error = "; ".join(unread) if unread and not total else None
+
     # ── Write audit record ────────────────────────────────────────────────────
     audit_log(
         tool="AmcacheParser",
         invocation_id=invocation_id,
         cmd=cmd,
-        returncode=0,
+        returncode=1 if error else 0,
         stdout_lines=result.stdout.count("\n"),
-        stderr_excerpt=stderr_excerpt,
+        stderr_excerpt=error or stderr_excerpt,
         parsed_record_count=total,
         duration_ms=duration_ms,
         extra={
+            **({"failed_files": unread} if unread else {}),
             "amcache_path": str(hive),
             "output_dir": str(out_dir),
             "csv_files": [str(f) for f in csv_files],
@@ -401,7 +419,8 @@ def parse_amcache(
         "suspicious": suspicious,
         "output_dir": str(out_dir),
         "duration_ms": duration_ms,
-        "error": None,
+        "error": error,
+        **({"failed_files": unread} if unread else {}),
         # Reminder embedded in return value so LLM always sees it
         "analyst_note": (
             "Amcache records confirm a file WAS executed and WAS present on the system. "

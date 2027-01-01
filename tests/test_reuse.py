@@ -149,3 +149,21 @@ def test_the_report_says_the_list_was_reused(case, monkeypatch):
     assert "were reused" not in page.read_text()
     assert generate_html_report.main() == 0
     assert "code-made lists below were reused" in page.read_text() and parts["runs"] == 1
+
+
+def test_the_report_does_not_say_the_rules_were_never_read_when_the_list_ran_them(case, monkeypatch):
+    from mcp_server.tools import _shared
+    analysis, parts = case
+    monkeypatch.setenv("CASEFILE_CASE_DIR", str(analysis.parent))
+    (analysis.parent / "findings.json").write_text("[]")
+    page = analysis.parent / "reports" / "report.html"
+    assert generate_html_report.main() == 0  # the fake scanner logs nothing
+    assert "never read: Sigma rules" in page.read_text()
+    _shared.audit_log(tool="parse_hayabusa", invocation_id="x", cmd="scan", returncode=0,
+                      stdout_lines=1, stderr_excerpt="", parsed_record_count=1, duration_ms=1,
+                      extra={"csv_files": [str(analysis / "changes_out" / "hayabusa.csv")]})
+    assert generate_html_report.main() == 0
+    text = page.read_text()
+    assert "never read: Sigma rules" not in text
+    assert "run only for the code-made list" in text
+    assert "never read: Prefetch" in text

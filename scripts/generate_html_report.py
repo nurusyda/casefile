@@ -317,6 +317,14 @@ def build(case: Path) -> Path:
     warnings = [(c["time_utc"], c["last_time_utc"], c["kind"][14:-1], c["name"], c["count"], c["runs"][:300])
                 for c in everything if c["kind"].startswith("rule warning")]
     audit = _audit(case / "audit" / "mcp.jsonl")
+    # The list runs the rule scan itself, so "never read" alone would be wrong.
+    rules = _SOURCES["parse_hayabusa"]
+    unread_rules = f"the investigation never read: {rules}"
+    if unread_rules in not_checked and any(
+            e.get("tool") == "parse_hayabusa" and e.get("returncode") == 0 for e in audit.values()):
+        not_checked[not_checked.index(unread_rules)] = (
+            f"{rules}: run only for the code-made list, which shows the serious warnings; "
+            "the investigation did not run the scanner separately")
     failed = _failures(audit)
     alarm = (f'<div class="alarm" role="alert"><h2>⚠ {_ALARM}</h2><ul>'
              f'{"".join(f"<li>{escape(line)}</li>" for line in failed)}</ul></div>' if failed else "")
